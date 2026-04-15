@@ -35,6 +35,7 @@ function typeClass(type) {
     Prompt: 'text-[#ffe29a]',
     Reflect: 'text-[#77f0cf]',
     Warn: 'text-[#ff9ccc]',
+    Error: 'text-[#ff6b6b]',
   }
   return map[type] ?? 'text-[#c4ccd8]'
 }

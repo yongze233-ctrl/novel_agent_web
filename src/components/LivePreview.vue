@@ -37,7 +37,7 @@ defineProps({
           {{ content }}<span v-if="running" class="ml-0.5 inline-block h-5 w-2 animate-streamCursor bg-[#49dcb1] align-[-3px]" />
         </template>
         <template v-else>
-          <span class="text-[#8893a3]">等待 Agent 输出正文。</span>
+          <span class="text-[#8893a3]">等待后端返回章节正文。</span>
         </template>
       </article>
     </div>

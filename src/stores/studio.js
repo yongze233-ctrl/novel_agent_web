@@ -1,33 +1,44 @@
 import { defineStore } from 'pinia'
 
-const storyScript = [
-  '雨夜的星港像一枚浸在墨水里的芯片，所有航道灯都在低频闪烁。林砚站在三号登船桥尽头，看见失踪七年的父亲名字再次出现在返航名单上。',
-  'Agent 正在对章节节奏进行校验：第一幕需要保留悬念，但不能过早暴露星环事故的真实原因。因此本段将聚焦于目击细节和角色反应。',
-  '她没有立刻呼叫安保，而是调出旧档案。档案里的最后一帧画面显示，父亲曾在星环核心舱留下同一句话：不要相信完整的记忆。',
-  '系统提示音忽然中断，候船大厅的广告屏全部切换成白色。一个陌生的坐标在屏幕中央浮现，像是有人从很远的地方递来一张迟到的船票。',
-  '这一章的收束点将落在“坐标”上。用户设定中的家族秘密、星环灾变和记忆篡改三条线索已经完成首次交汇，可进入下一章的追踪段落。',
-]
+import { api } from '@/services/api'
 
-const initialLogs = [
-  {
-    id: 'log-1',
-    type: 'Info',
-    message: '载入作品设定：科幻悬疑 / 星港 / 记忆篡改',
-    time: '21:40:01',
-  },
-  {
-    id: 'log-2',
-    type: 'Prompt',
-    message: '分析用户输入的世界观约束，并生成第一章推进策略',
-    time: '21:40:04',
-  },
-  {
-    id: 'log-3',
-    type: 'Reflect',
-    message: '检测到悬念释放过快，调整为先展示异常名单，再延后解释事故原因',
-    time: '21:40:08',
-  },
-]
+const STATUS_LABELS = {
+  ready: '待命',
+  running: '创作中',
+  paused: '已暂停',
+  awaiting_human: '待人工',
+  done: '已完结',
+}
+
+const CHUNK_STATUS_LABELS = {
+  idle: '待命',
+  planned: '已规划',
+  writing: '创作中',
+  written: '待审核',
+  reviewing: '审核中',
+  reviewed: '已审核',
+  review_blocked: '审核阻塞',
+  reducing: '整理中',
+}
+
+const EMPTY_WORK = {
+  id: 'empty',
+  projectId: '',
+  projectRoot: '',
+  title: '尚未连接项目',
+  genre: '未加载',
+  status: '待命',
+  statusCode: 'ready',
+  words: 0,
+  updatedAt: '无',
+  progress: 0,
+  accent: '#49dcb1',
+  cover: 'linear-gradient(135deg, #172033 0%, #58a6ff 48%, #49dcb1 100%)',
+  summary: '等待后端返回当前小说项目。',
+  chapters: [],
+  metricLabel: '稳定章节',
+  updatedLabel: 'Runner 心跳',
+}
 
 function clock() {
   return new Date().toLocaleTimeString('zh-CN', {
@@ -42,243 +53,497 @@ function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max)
 }
 
+function formatDateTime(value) {
+  if (!value) return '无'
+
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
+function statusLabel(status) {
+  return STATUS_LABELS[status] ?? status ?? '未知'
+}
+
+function chunkStatusLabel(status) {
+  return CHUNK_STATUS_LABELS[status] ?? statusLabel(status)
+}
+
+function projectAccent(status) {
+  const map = {
+    ready: '#58a6ff',
+    running: '#49dcb1',
+    paused: '#f778ba',
+    awaiting_human: '#ffd166',
+    done: '#8fc5ff',
+  }
+  return map[status] ?? '#49dcb1'
+}
+
+function projectCover(status) {
+  const accent = projectAccent(status)
+  return `linear-gradient(135deg, #172033 0%, ${accent} 48%, #49dcb1 100%)`
+}
+
+function estimateStableChapterCount(project, summary) {
+  if (summary?.stableChapterCount !== undefined) return summary.stableChapterCount
+  if (project?.nextChapterNumber) return Math.max(project.nextChapterNumber - 1, 0)
+  return 0
+}
+
+function buildWork(project, summary, statusSnapshot) {
+  if (!project) return { ...EMPTY_WORK }
+
+  const stableChapterCount = estimateStableChapterCount(project, summary)
+  const targetChapters = project.targetChapters || 0
+  const progress = targetChapters ? clamp((stableChapterCount / targetChapters) * 100, 0, 100) : 0
+  const nextChapterNumber = summary?.nextChapterNumber ?? project.nextChapterNumber
+  const currentVolume = summary?.currentVolume ?? project.currentVolume
+
+  return {
+    id: project.projectId || project.projectRoot || 'current-project',
+    projectId: project.projectId,
+    projectRoot: project.projectRoot,
+    title: project.title || '未命名项目',
+    genre: project.genre || '未分类',
+    status: statusLabel(project.status),
+    statusCode: project.status,
+    words: stableChapterCount,
+    updatedAt: formatDateTime(project.lastRunnerHeartbeat),
+    progress,
+    accent: projectAccent(project.status),
+    cover: projectCover(project.status),
+    summary: [
+      currentVolume ? `当前卷 ${currentVolume}` : '',
+      nextChapterNumber ? `下一章 ${nextChapterNumber}` : '',
+      targetChapters ? `目标 ${targetChapters} 章` : '',
+      statusSnapshot?.latestScore?.score ? `最近评分 ${statusSnapshot.latestScore.score}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ') || '当前项目已连接，等待后端返回更多运行信息。',
+    chapters: mapTimelineToChapters(statusSnapshot?.recentTimeline, nextChapterNumber),
+    metricLabel: '稳定章节',
+    updatedLabel: 'Runner 心跳',
+  }
+}
+
+function mapTimelineToChapters(timeline, nextChapterNumber) {
+  if (Array.isArray(timeline) && timeline.length) {
+    return timeline.map((item) => ({
+      title: `第${item.chapterNumber}章`,
+      status: chapterStatus(item.status, item.chapterNumber, nextChapterNumber),
+      rawStatus: item.status,
+    }))
+  }
+
+  if (!nextChapterNumber) return []
+
+  const start = Math.max(nextChapterNumber - 3, 1)
+  return Array.from({ length: 4 }, (_, index) => {
+    const chapterNumber = start + index
+    return {
+      title: `第${chapterNumber}章`,
+      status: chapterNumber < nextChapterNumber ? 'done' : chapterNumber === nextChapterNumber ? 'active' : 'idle',
+      rawStatus: chapterNumber < nextChapterNumber ? 'committed' : 'pending',
+    }
+  })
+}
+
+function chapterStatus(status, chapterNumber, nextChapterNumber) {
+  if (['committed', 'done', 'reviewed', 'pass', 'pass_with_notes'].includes(status)) return 'done'
+  if (['pending', 'planned', 'writing', 'written', 'reviewing', 'review_blocked', 'failed_draft_archived'].includes(status)) return 'active'
+  if (chapterNumber === nextChapterNumber) return 'active'
+  return 'idle'
+}
+
+function eventsToLogs(events) {
+  if (!Array.isArray(events) || events.length === 0) {
+    return [
+      {
+        id: 'empty-log',
+        type: 'Info',
+        message: '等待后端事件流。',
+        time: clock(),
+      },
+    ]
+  }
+
+  return events.map((event, index) => ({
+    id: `${event.ts || 'event'}-${event.type || 'unknown'}-${index}`,
+    type: levelToType(event.level),
+    message: event.message || event.type || '后端事件',
+    time: formatLogTime(event.ts),
+  }))
+}
+
+function levelToType(level) {
+  const map = {
+    info: 'Info',
+    warn: 'Warn',
+    warning: 'Warn',
+    error: 'Error',
+  }
+  return map[level] ?? 'Info'
+}
+
+function formatLogTime(value) {
+  if (!value) return clock()
+
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return String(value).slice(11, 19) || clock()
+
+  return date.toLocaleTimeString('zh-CN', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+}
+
+function getErrorMessage(error) {
+  if (!error) return '未知错误'
+  return error.message || String(error)
+}
+
+function buildForgePayload(payload) {
+  return {
+    projectRoot: payload.projectRoot,
+    title: payload.title,
+    genre: payload.genre,
+    authorStyleSkill: payload.authorStyleSkill,
+    targetChapters: Number(payload.targetChapters) || 500,
+    targetVolumes: Number(payload.targetVolumes) || 10,
+    intro: payload.intro,
+  }
+}
+
+function previewChapterNumber(snapshot) {
+  const activeNumber = snapshot?.activeChunk?.chapterNumbers?.[0]
+  if (activeNumber) return activeNumber
+  if (snapshot?.latestScore?.chapterNumber) return snapshot.latestScore.chapterNumber
+  return snapshot?.project?.nextChapterNumber ? Math.max(snapshot.project.nextChapterNumber - 1, 1) : null
+}
+
+function shouldLoadDraft(snapshot) {
+  return ['writing', 'written', 'reviewing', 'review_blocked'].includes(snapshot?.activeChunk?.status)
+}
+
 export const useStudioStore = defineStore('studio', {
   state: () => ({
-    activeWorkId: 'work-1',
+    activeWorkId: '',
+    project: null,
+    homeSummary: null,
+    statusSnapshot: null,
+    chapterPreview: null,
+    styleSkills: [],
+    outlineDraft: '',
+    savedForge: null,
     connection: 'connected',
-    isRunning: false,
-    intervalId: null,
-    paragraphIndex: 0,
-    charIndex: 0,
-    draftText: '',
-    metrics: {
-      focus: 82,
-      load: 46,
-      tokens: 128640,
-      calls: 61,
-      elapsed: 1320,
-      eta: 780,
-    },
-    logs: [...initialLogs],
-    works: [
-      {
-        id: 'work-1',
-        title: '星环余烬',
-        genre: '科幻悬疑',
-        audience: '硬核科幻读者',
-        status: '创作中',
-        words: 42800,
-        updatedAt: '2026-04-15 21:40',
-        progress: 64,
-        accent: '#58a6ff',
-        cover: 'linear-gradient(135deg, #172033 0%, #58a6ff 48%, #49dcb1 100%)',
-        summary: '记忆被篡改的星港调查员，追查七年前星环事故的真相。',
-        chapters: [
-          { title: '失踪名单', status: 'done' },
-          { title: '白色坐标', status: 'active' },
-          { title: '核心舱回声', status: 'idle' },
-          { title: '完整记忆', status: 'idle' },
-        ],
-      },
-      {
-        id: 'work-2',
-        title: '雾城誓约',
-        genre: '都市奇幻',
-        audience: '轻悬疑用户',
-        status: '排队中',
-        words: 17620,
-        updatedAt: '2026-04-14 18:12',
-        progress: 31,
-        accent: '#f778ba',
-        cover: 'linear-gradient(135deg, #241720 0%, #f778ba 52%, #ffd166 100%)',
-        summary: '旧城钟楼每晚倒退一分钟，契约师必须在第十三次钟响前破局。',
-        chapters: [
-          { title: '倒退的钟', status: 'done' },
-          { title: '雾巷契约', status: 'idle' },
-          { title: '第十三声', status: 'idle' },
-        ],
-      },
-      {
-        id: 'work-3',
-        title: '长夏以北',
-        genre: '青春成长',
-        audience: '情感向读者',
-        status: '已暂停',
-        words: 9320,
-        updatedAt: '2026-04-12 09:25',
-        progress: 18,
-        accent: '#ffb86b',
-        cover: 'linear-gradient(135deg, #231a11 0%, #ffb86b 50%, #49dcb1 100%)',
-        summary: '小镇少年在一场漫长夏天里，重新理解离别、家庭与选择。',
-        chapters: [
-          { title: '北风之前', status: 'done' },
-          { title: '空教室', status: 'idle' },
-          { title: '未寄出的信', status: 'idle' },
-        ],
-      },
-    ],
+    error: '',
+    forgeError: '',
+    statusError: '',
+    loadingHome: false,
+    loadingStatus: false,
+    loadingForge: false,
+    loadingPreview: false,
+    runnerBusy: false,
+    pollTimer: null,
+    lastUpdatedAt: '',
+    logs: [],
   }),
   getters: {
+    works(state) {
+      return state.project ? [buildWork(state.project, state.homeSummary, state.statusSnapshot)] : []
+    },
     activeWork(state) {
-      return state.works.find((work) => work.id === state.activeWorkId) ?? state.works[0]
+      return state.project ? buildWork(state.project, state.homeSummary, state.statusSnapshot) : { ...EMPTY_WORK }
     },
-    elapsedLabel(state) {
-      return formatDuration(state.metrics.elapsed)
+    isRunning(state) {
+      return state.project?.status === 'running' || ['writing', 'reviewing', 'reducing'].includes(state.statusSnapshot?.activeChunk?.status)
     },
-    etaLabel(state) {
-      return formatDuration(state.metrics.eta)
+    draftText(state) {
+      return state.chapterPreview?.content || ''
+    },
+    previewTitle(state) {
+      if (state.chapterPreview?.title) return state.chapterPreview.title
+      const chapterNumber = previewChapterNumber(state.statusSnapshot)
+      return chapterNumber ? `第${chapterNumber}章` : state.project?.title || '章节预览'
+    },
+    previewStatus(state) {
+      return chunkStatusLabel(state.statusSnapshot?.activeChunk?.status || state.chapterPreview?.status || state.project?.status)
+    },
+    statusMetrics(state) {
+      const runtime = state.statusSnapshot?.runtime || {}
+      const project = state.statusSnapshot?.project || state.project || {}
+      const summary = state.homeSummary || {}
+      return {
+        stableChapterCount: summary.stableChapterCount ?? estimateStableChapterCount(project, summary),
+        nextChapterNumber: summary.nextChapterNumber ?? project.nextChapterNumber ?? '-',
+        queuePending: runtime.queuePending ?? summary.queuePending ?? 0,
+        promptFeedbackPending: runtime.promptFeedbackPending ?? summary.promptFeedbackPending ?? 0,
+        pendingHumanCommands: runtime.pendingHumanCommands ?? 0,
+        latestScore: state.statusSnapshot?.latestScore?.score ?? '-',
+        writerPromptVersion: project.writerPromptVersion ?? '-',
+        latestChunkPack: runtime.latestChunkPack || '无',
+      }
     },
   },
   actions: {
-    selectWork(id) {
-      this.activeWorkId = id
-      this.resetStream()
-      this.addLog('Info', `切换观测对象：${this.activeWork.title}`)
-    },
-    createNovel(payload) {
-      const id = `work-${Date.now()}`
-      this.works.unshift({
-        id,
-        title: payload.title || '未命名作品',
-        genre: payload.genre || '未分类',
-        audience: payload.audience || '泛读者',
-        status: '排队中',
-        words: 0,
-        updatedAt: clock().slice(0, 5),
-        progress: 0,
-        accent: '#49dcb1',
-        cover: 'linear-gradient(135deg, #13231e 0%, #49dcb1 45%, #58a6ff 100%)',
-        summary: payload.summary || '等待 Agent 解析设定并生成首章内容。',
-        chapters: [
-          { title: '开篇', status: 'active' },
-          { title: '冲突', status: 'idle' },
-          { title: '转折', status: 'idle' },
-        ],
-        config: payload,
-      })
-      this.activeWorkId = id
-      this.resetStream()
-      this.addLog('Info', '新作品已创建，等待 Agent 启动创作队列')
-    },
-    startAgent() {
-      if (this.isRunning) return
+    async loadHome() {
+      this.loadingHome = true
+      this.error = ''
 
-      this.connection = 'connected'
-      this.isRunning = true
-      this.activeWork.status = '创作中'
-      this.addLog('Info', 'Agent 已连接，开始接收实时事件流')
-
-      this.intervalId = window.setInterval(() => {
-        this.advanceStream()
-      }, 520)
-    },
-    pauseAgent() {
-      if (this.intervalId) {
-        window.clearInterval(this.intervalId)
+      try {
+        const [projectResponse, homeResponse] = await Promise.all([api.getCurrentProject(), api.getHomeDashboard()])
+        this.applyProject(projectResponse?.project)
+        this.homeSummary = homeResponse?.summary || null
+        this.connection = 'connected'
+      } catch (error) {
+        this.connection = 'disconnected'
+        this.error = getErrorMessage(error)
+        this.logs = eventsToLogs([
+          {
+            level: 'error',
+            message: `首页数据加载失败：${this.error}`,
+          },
+        ])
+      } finally {
+        this.loadingHome = false
       }
-      this.intervalId = null
-      this.isRunning = false
-      this.activeWork.status = '已暂停'
-      this.addLog('Info', '用户暂停生成，当前上下文已保留')
     },
-    disconnectAgent() {
-      this.pauseAgent()
-      this.connection = 'disconnected'
-      this.addLog('Warn', '实时连接中断，等待用户重新连接或断点续传')
-    },
-    reconnectAgent() {
-      this.connection = 'connected'
-      this.addLog('Info', '连接已恢复，从最近的文本片段继续生成')
-      this.startAgent()
-    },
-    advanceStream() {
-      const work = this.activeWork
-      const current = storyScript[this.paragraphIndex]
+    async loadStyleSkills() {
+      this.forgeError = ''
 
-      this.metrics.elapsed += 2
-      this.metrics.eta = clamp(this.metrics.eta - 2, 60, 1800)
-      this.metrics.focus = clamp(this.metrics.focus + (Math.random() > 0.5 ? 1 : -1), 68, 96)
-      this.metrics.load = clamp(this.metrics.load + Math.round(Math.random() * 8 - 3), 34, 88)
+      try {
+        const response = await api.getStyleSkills()
+        this.styleSkills = response?.items || []
+      } catch (error) {
+        this.forgeError = getErrorMessage(error)
+        this.styleSkills = []
+      }
+    },
+    async generateOutlineDraft(payload) {
+      this.loadingForge = true
+      this.forgeError = ''
 
-      if (!current) {
-        this.finishChapter()
+      try {
+        const response = await api.createOutlineDraft(buildForgePayload(payload))
+        this.outlineDraft = response?.draft?.outlineMarkdown || ''
+        return response?.draft || null
+      } catch (error) {
+        this.forgeError = getErrorMessage(error)
+        throw error
+      } finally {
+        this.loadingForge = false
+      }
+    },
+    async createNovel(payload) {
+      this.loadingForge = true
+      this.forgeError = ''
+
+      try {
+        const forgePayload = buildForgePayload(payload)
+        let outlineMarkdown = payload.outlineMarkdown || this.outlineDraft
+
+        if (!outlineMarkdown) {
+          const draft = await api.createOutlineDraft(forgePayload)
+          outlineMarkdown = draft?.draft?.outlineMarkdown || ''
+          this.outlineDraft = outlineMarkdown
+        }
+
+        const saved = await api.saveForge({
+          ...forgePayload,
+          outlineMarkdown,
+        })
+        this.savedForge = saved
+
+        await api.initProject({
+          projectRoot: forgePayload.projectRoot,
+          title: forgePayload.title,
+          genre: forgePayload.genre,
+          targetChapters: forgePayload.targetChapters,
+          targetVolumes: forgePayload.targetVolumes,
+          chunkSize: Number(payload.chunkSize) || 1,
+          humanTimeoutHours: Number(payload.humanTimeoutHours) || 48,
+        })
+
+        await this.loadHome()
+        await this.loadStatus()
+        return saved
+      } catch (error) {
+        this.forgeError = getErrorMessage(error)
+        throw error
+      } finally {
+        this.loadingForge = false
+      }
+    },
+    async loadStatus(options = {}) {
+      this.loadingStatus = !options.silent
+      this.statusError = ''
+
+      try {
+        if (!this.project && !options.projectRoot) {
+          await this.loadHome()
+        }
+
+        const projectRoot = options.projectRoot || this.project?.projectRoot || this.activeWork.projectRoot
+        const response = await api.getStatus(projectRoot)
+        this.statusSnapshot = response
+        this.applyProject(response?.project)
+        this.homeSummary = {
+          ...(this.homeSummary || {}),
+          nextChapterNumber: response?.project?.nextChapterNumber ?? this.homeSummary?.nextChapterNumber,
+          currentVolume: response?.project?.currentVolume ?? this.homeSummary?.currentVolume,
+          status: response?.project?.status ?? this.homeSummary?.status,
+          queuePending: response?.runtime?.queuePending ?? this.homeSummary?.queuePending,
+          promptFeedbackPending: response?.runtime?.promptFeedbackPending ?? this.homeSummary?.promptFeedbackPending,
+        }
+        this.logs = eventsToLogs(response?.recentEvents)
+        this.connection = 'connected'
+        this.lastUpdatedAt = clock()
+        await this.loadChapterPreview()
+      } catch (error) {
+        this.connection = 'disconnected'
+        this.statusError = getErrorMessage(error)
+        this.logs = eventsToLogs([
+          {
+            level: 'error',
+            message: `运行状态加载失败：${this.statusError}`,
+          },
+        ])
+      } finally {
+        this.loadingStatus = false
+      }
+    },
+    async loadChapterPreview() {
+      const projectId = this.project?.projectId
+      const chapterNumber = previewChapterNumber(this.statusSnapshot)
+      if (!projectId || !chapterNumber) {
+        this.chapterPreview = null
         return
       }
 
-      const step = Math.ceil(Math.random() * 4) + 2
-      const next = current.slice(this.charIndex, this.charIndex + step)
-      this.charIndex += next.length
-      this.draftText += next
-      this.metrics.tokens += next.length * 3
-      work.words += next.length
-      work.progress = clamp(work.progress + 0.16, 0, 96)
-      work.updatedAt = `今天 ${clock().slice(0, 5)}`
+      this.loadingPreview = true
 
-      if (Math.random() > 0.82) {
-        this.metrics.calls += 1
+      try {
+        let response = null
+        if (shouldLoadDraft(this.statusSnapshot)) {
+          try {
+            response = await api.getChapterDraft(projectId, chapterNumber)
+          } catch {
+            response = await api.getChapter(projectId, chapterNumber)
+          }
+        } else {
+          response = await api.getChapter(projectId, chapterNumber)
+        }
+
+        this.chapterPreview = response
+      } catch {
+        this.chapterPreview = {
+          chapterNumber,
+          title: `第${chapterNumber}章`,
+          status: this.statusSnapshot?.activeChunk?.status || 'pending',
+          content: '',
+        }
+      } finally {
+        this.loadingPreview = false
+      }
+    },
+    applyProject(project) {
+      if (!project) return
+
+      this.project = {
+        ...(this.project || {}),
+        ...project,
+      }
+      this.activeWorkId = this.project.projectId || this.project.projectRoot || 'current-project'
+    },
+    selectWork(id) {
+      this.activeWorkId = id
+      return this.loadStatus()
+    },
+    async startAgent() {
+      if (!this.project) {
+        await this.loadHome()
       }
 
-      if (this.charIndex >= current.length) {
-        this.draftText += '\n\n'
-        this.paragraphIndex += 1
-        this.charIndex = 0
-        this.addLog(this.paragraphIndex % 2 === 0 ? 'Reflect' : 'Prompt', nextLogMessage(this.paragraphIndex))
+      if (!this.project?.projectId) {
+        this.statusError = '缺少 projectId，无法启动 Runner。'
+        return
+      }
+
+      this.runnerBusy = true
+      this.statusError = ''
+
+      try {
+        await api.startRunner(this.project.projectId, {
+          maxSteps: 200000,
+          sleepSeconds: 1,
+        })
+        await this.loadStatus()
+        this.startPolling()
+      } catch (error) {
+        this.statusError = getErrorMessage(error)
+        throw error
+      } finally {
+        this.runnerBusy = false
       }
     },
-    finishChapter() {
-      if (this.intervalId) {
-        window.clearInterval(this.intervalId)
-      }
-      this.intervalId = null
-      this.isRunning = false
-      this.activeWork.status = '已暂停'
-      this.activeWork.progress = clamp(this.activeWork.progress + 2, 0, 98)
-      this.addLog('Info', '当前演示片段已生成完成，等待用户继续下一段或人工干预')
-    },
-    resetStream() {
-      if (this.intervalId) {
-        window.clearInterval(this.intervalId)
-      }
-      this.intervalId = null
-      this.isRunning = false
-      this.connection = 'connected'
-      this.paragraphIndex = 0
-      this.charIndex = 0
-      this.draftText = ''
-      this.logs = [...initialLogs]
-      this.metrics = {
-        focus: 82,
-        load: 46,
-        tokens: 128640,
-        calls: 61,
-        elapsed: 1320,
-        eta: 780,
+    async pauseAgent() {
+      if (!this.project?.projectId) return
+
+      this.runnerBusy = true
+      this.statusError = ''
+
+      try {
+        await api.stopRunner(this.project.projectId)
+        await this.loadStatus()
+      } catch (error) {
+        this.statusError = getErrorMessage(error)
+        throw error
+      } finally {
+        this.runnerBusy = false
       }
     },
-    addLog(type, message) {
-      this.logs.push({
-        id: `log-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-        type,
-        message,
-        time: clock(),
-      })
+    async reconnectAgent() {
+      await this.loadHome()
+      await this.loadStatus()
+      this.startPolling()
+    },
+    async cleanupCurrentFailure() {
+      if (!this.project?.projectId) return
+
+      this.runnerBusy = true
+      this.statusError = ''
+
+      try {
+        await api.resetToLastCommitted(this.project.projectId)
+        await this.loadHome()
+        await this.loadStatus()
+      } catch (error) {
+        this.statusError = getErrorMessage(error)
+        throw error
+      } finally {
+        this.runnerBusy = false
+      }
+    },
+    startPolling() {
+      this.stopPolling()
+      this.pollTimer = window.setInterval(() => {
+        this.loadStatus({ silent: true })
+      }, 5000)
+    },
+    stopPolling() {
+      if (this.pollTimer) {
+        window.clearInterval(this.pollTimer)
+      }
+      this.pollTimer = null
     },
   },
 })
-
-function nextLogMessage(index) {
-  const messages = [
-    '完成场景开场，继续补充人物行动线',
-    '检测到悬念密度合适，准备加入关键线索',
-    '正在平衡世界观信息量，避免解释性文本过重',
-    '章节钩子已形成，准备收束本轮输出',
-    '完成段落自检，等待下一步生成策略',
-  ]
-  return messages[index % messages.length]
-}
-
-function formatDuration(seconds) {
-  const minutes = Math.floor(seconds / 60)
-  const rest = seconds % 60
-  return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`
-}

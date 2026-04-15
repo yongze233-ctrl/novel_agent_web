@@ -1,13 +1,14 @@
 # AI 小说协同创作平台
 
-一个基于 Vue 3 的 AI 小说协同创作前端原型。项目聚焦“可观测的 AI 写作过程”，通过创作大厅、灵感孵化器和写作观测站展示小说作品管理、创作参数配置、Agent 日志、正文流式输出、章节进度和资源消耗等核心体验。
+一个基于 Vue 3 的 AI 小说协同创作前端。项目聚焦“可观测的 AI 写作过程”，通过创作大厅、灵感孵化器和写作观测站展示小说作品管理、创作参数配置、Agent 事件流、章节进度、评分结果和 Runner 控制状态。
 
 ## 功能概览
 
-- 创作大厅：展示作品列表、作品状态、累计字数、创作进度，并提供继续写作和进入观测入口。
-- 灵感孵化器：通过分步表单配置书名、类型、受众、世界观、角色、梗概和 Agent 创作策略。
-- 写作观测站：模拟实时 Agent 写作过程，展示思考日志、正文预览、章节结构、进度指标和连接状态。
-- 状态管理：使用 Pinia 维护作品数据、当前作品、日志流、模拟生成进度和运行指标。
+- 创作大厅：通过 `GET /api/v1/projects/current` 和 `GET /api/v1/dashboard/home` 展示当前项目、章节进度和 Runner 心跳。
+- 灵感孵化器：通过 Forge API 获取风格 Skill、生成大纲草案、保存立项信息并初始化工作流。
+- 写作观测站：轮询 `GET /api/v1/dashboard/status`，展示事件流、章节结构、最新评分、运行队列和章节正文。
+- Runner 控制：调用 start、stop 和 cleanup API 启动、停止或清理当前失败现场。
+- 状态管理：使用 Pinia 维护后端项目数据、运行快照、事件流、章节预览和接口错误状态。
 - 响应式界面：使用 Tailwind CSS 构建深色模式 UI，适配桌面端和移动端基础布局。
 
 ## 技术栈
@@ -33,6 +34,23 @@ npm run dev
 ```text
 http://localhost:5173/
 ```
+
+## 后端对接
+
+前端默认请求同源接口：
+
+```text
+/api/v1
+```
+
+如果后端单独运行在其他端口，可以复制 `.env.example` 为 `.env.local`，配置 Vite 开发代理：
+
+```bash
+VITE_API_BASE_URL=/api/v1
+VITE_API_PROXY_TARGET=http://127.0.0.1:8000
+```
+
+这样浏览器仍然请求 `/api/v1/...`，由 Vite 转发到后端服务。接口契约见 `frontend-api-v1.md`。
 
 ## 可用脚本
 
@@ -77,6 +95,8 @@ npm run preview
     ├── main.js
     ├── router
     │   └── index.js
+    ├── services
+    │   └── api.js
     ├── stores
     │   └── studio.js
     ├── styles
@@ -98,7 +118,20 @@ npm run preview
 
 ## 当前说明
 
-当前项目是前端交互原型，Agent 写作、日志、连接状态和资源消耗均由 `src/stores/studio.js` 中的本地模拟数据驱动。后续接入真实后端时，可将该 store 中的定时模拟逻辑替换为 WebSocket 或 SSE 事件流。
+当前前端已经按 `frontend-api-v1.md` 对接 HTTP API。最小联调需要后端至少实现：
+
+- `GET /api/v1/projects/current`
+- `GET /api/v1/dashboard/home`
+- `GET /api/v1/dashboard/status`
+- `GET /api/v1/forge/style-skills`
+- `POST /api/v1/forge/outline-draft`
+- `POST /api/v1/forge/save`
+- `POST /api/v1/projects/init`
+- `POST /api/v1/projects/{projectId}/runner/start`
+- `POST /api/v1/projects/{projectId}/runner/stop`
+- `POST /api/v1/projects/{projectId}/cleanup/reset-to-last-committed`
+
+章节正文预览会优先按运行快照尝试读取当前草稿或最新章节正文；如果后端暂未实现章节正文接口，页面会保留运行状态与事件流展示。
 
 ## 后续扩展方向
 

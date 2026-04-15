@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
 import MetricPill from '@/components/MetricPill.vue'
@@ -9,14 +9,18 @@ import { useStudioStore } from '@/stores/studio'
 const router = useRouter()
 const studio = useStudioStore()
 
-const totalWords = computed(() => studio.works.reduce((sum, work) => sum + work.words, 0))
-const runningCount = computed(() => studio.works.filter((work) => work.status === '创作中').length)
+const stableChapters = computed(() => studio.statusMetrics.stableChapterCount)
+const currentStatus = computed(() => studio.activeWork.status)
 
-function openObservation(id, autoStart = false) {
-  studio.selectWork(id)
-  router.push('/observation')
+onMounted(() => {
+  studio.loadHome()
+})
+
+async function openObservation(id, autoStart = false) {
+  await studio.selectWork(id)
+  await router.push('/observation')
   if (autoStart) {
-    window.setTimeout(() => studio.startAgent(), 120)
+    await studio.startAgent()
   }
 }
 </script>
@@ -45,11 +49,23 @@ function openObservation(id, autoStart = false) {
 
     <div class="mt-6 grid gap-3 sm:grid-cols-3">
       <MetricPill label="作品数量" :value="studio.works.length" tone="cyan" />
-      <MetricPill label="创作中" :value="runningCount" tone="green" />
-      <MetricPill label="累计字数" :value="totalWords.toLocaleString()" tone="pink" />
+      <MetricPill label="当前状态" :value="currentStatus" tone="green" />
+      <MetricPill label="稳定章节" :value="stableChapters" tone="pink" />
     </div>
 
-    <div class="mt-7 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+    <div v-if="studio.error" class="mt-5 rounded-lg border border-[#f778ba]/35 bg-[#f778ba]/10 px-4 py-3 text-sm text-[#ffb6d5]">
+      {{ studio.error }}
+    </div>
+
+    <div v-if="studio.loadingHome" class="mt-7 rounded-lg border border-white/10 bg-white/[0.045] px-4 py-8 text-center text-sm text-[#aeb8c5]">
+      正在连接后端并加载当前项目。
+    </div>
+
+    <div v-else-if="!studio.works.length" class="mt-7 rounded-lg border border-white/10 bg-white/[0.045] px-4 py-8 text-center text-sm text-[#aeb8c5]">
+      暂未获取到当前项目。请确认后端已实现 `GET /api/v1/projects/current`。
+    </div>
+
+    <div v-else class="mt-7 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
       <WorkCard
         v-for="work in studio.works"
         :key="work.id"

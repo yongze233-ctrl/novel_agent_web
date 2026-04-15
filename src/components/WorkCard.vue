@@ -28,11 +28,11 @@ defineEmits(['observe', 'continue'])
 
       <div class="mt-4 grid grid-cols-2 gap-3 text-sm">
         <div>
-          <p class="text-xs text-[#8893a3]">当前字数</p>
+          <p class="text-xs text-[#8893a3]">{{ work.metricLabel || '当前字数' }}</p>
           <p class="mt-1 font-semibold text-white">{{ work.words.toLocaleString() }}</p>
         </div>
         <div>
-          <p class="text-xs text-[#8893a3]">上次更新</p>
+          <p class="text-xs text-[#8893a3]">{{ work.updatedLabel || '上次更新' }}</p>
           <p class="mt-1 font-semibold text-white">{{ work.updatedAt }}</p>
         </div>
       </div>
