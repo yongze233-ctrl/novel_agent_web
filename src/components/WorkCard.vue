@@ -1,4 +1,5 @@
 <script setup>
+import { inject } from 'vue'
 import ProgressBar from '@/components/ProgressBar.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 
@@ -10,35 +11,71 @@ defineProps({
 })
 
 defineEmits(['observe', 'continue'])
+
+const isDark = inject('theme-is-dark', true)
 </script>
 
 <template>
-  <article class="overflow-hidden rounded-lg border border-white/10 bg-white/[0.045] shadow-glow transition hover:-translate-y-0.5 hover:border-white/20">
+  <article :class="[
+    'overflow-hidden rounded-lg border shadow-glow transition hover:-translate-y-0.5',
+    isDark 
+      ? 'border-white/10 bg-white/[0.045] hover:border-white/20' 
+      : 'border-black/10 bg-black/[0.045] hover:border-black/20'
+  ]">
     <div class="relative h-44 overflow-hidden" :style="{ background: work.cover }">
-      <div class="absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,0,0.08),rgba(0,0,0,0.62))]" />
+      <div :class="[
+        'absolute inset-0',
+        isDark 
+          ? 'bg-[linear-gradient(180deg,rgba(0,0,0,0.08),rgba(0,0,0,0.62))]' 
+          : 'bg-[linear-gradient(180deg,rgba(0,0,0,0.04),rgba(0,0,0,0.48))]'
+      ]" />
       <StatusBadge class="absolute right-3 top-3" :status="work.status" />
       <div class="absolute bottom-4 left-4 right-4">
-        <p class="text-xs font-medium text-white/72">{{ work.genre }}</p>
-        <h2 class="mt-1 text-2xl font-semibold leading-tight text-white">{{ work.title }}</h2>
+        <p :class="[
+          'text-xs font-medium',
+          isDark ? 'text-white/72' : 'text-black/72'
+        ]">{{ work.genre }}</p>
+        <h2 :class="[
+          'mt-1 text-2xl font-semibold leading-tight',
+          isDark ? 'text-white' : 'text-black'
+        ]">{{ work.title }}</h2>
       </div>
     </div>
 
     <div class="p-4">
-      <p class="min-h-12 text-sm leading-6 text-[#aeb8c5]">{{ work.summary }}</p>
+      <p :class="[
+        'min-h-12 text-sm leading-6',
+        isDark ? 'text-[#aeb8c5]' : 'text-gray-700'
+      ]">{{ work.summary }}</p>
 
       <div class="mt-4 grid grid-cols-2 gap-3 text-sm">
         <div>
-          <p class="text-xs text-[#8893a3]">{{ work.metricLabel || '当前字数' }}</p>
-          <p class="mt-1 font-semibold text-white">{{ work.words.toLocaleString() }}</p>
+          <p :class="[
+            'text-xs',
+            isDark ? 'text-[#8893a3]' : 'text-gray-600'
+          ]">{{ work.metricLabel || '当前字数' }}</p>
+          <p :class="[
+            'mt-1 font-semibold',
+            isDark ? 'text-white' : 'text-black'
+          ]">{{ work.words.toLocaleString() }}</p>
         </div>
         <div>
-          <p class="text-xs text-[#8893a3]">{{ work.updatedLabel || '上次更新' }}</p>
-          <p class="mt-1 font-semibold text-white">{{ work.updatedAt }}</p>
+          <p :class="[
+            'text-xs',
+            isDark ? 'text-[#8893a3]' : 'text-gray-600'
+          ]">{{ work.updatedLabel || '上次更新' }}</p>
+          <p :class="[
+            'mt-1 font-semibold',
+            isDark ? 'text-white' : 'text-black'
+          ]">{{ work.updatedAt }}</p>
         </div>
       </div>
 
       <div class="mt-4">
-        <div class="mb-2 flex items-center justify-between text-xs text-[#8893a3]">
+        <div :class="[
+          'mb-2 flex items-center justify-between text-xs',
+          isDark ? 'text-[#8893a3]' : 'text-gray-600'
+        ]">
           <span>目标进度</span>
           <span>{{ Math.round(work.progress) }}%</span>
         </div>
@@ -48,7 +85,12 @@ defineEmits(['observe', 'continue'])
       <div class="mt-5 flex gap-2">
         <button
           type="button"
-          class="focus-ring inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-[#49dcb1] px-3 text-sm font-semibold text-[#07100d] transition hover:bg-[#77f0cf]"
+          :class="[
+            'focus-ring inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold transition',
+            isDark 
+              ? 'bg-[#49dcb1] text-[#07100d] hover:bg-[#77f0cf]' 
+              : 'bg-emerald-600 text-white hover:bg-emerald-700'
+          ]"
           @click="$emit('continue', work.id)"
         >
           <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" aria-hidden="true">
@@ -58,7 +100,12 @@ defineEmits(['observe', 'continue'])
         </button>
         <button
           type="button"
-          class="focus-ring inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 text-sm font-semibold text-white transition hover:bg-white/[0.08]"
+          :class="[
+            'focus-ring inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold transition',
+            isDark 
+              ? 'border-white/10 bg-white/[0.04] text-white hover:bg-white/[0.08]' 
+              : 'border-black/10 bg-black/[0.04] text-black hover:bg-black/[0.08]'
+          ]"
           @click="$emit('observe', work.id)"
         >
           <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" aria-hidden="true">

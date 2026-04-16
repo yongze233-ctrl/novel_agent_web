@@ -3,26 +3,33 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
-  background: #0b0d10;
-  color: #f4f7fb;
+  color-scheme: dark light;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  
+  /* 浅色模式CSS变量 */
+  --selection-bg: rgba(73, 220, 177, 0.28); /* 默认深色模式 */
+}
+
+.dark {
+  /* 深色模式CSS变量 */
+  --selection-bg: rgba(73, 220, 177, 0.28);
 }
 
 * {
   box-sizing: border-box;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0) 34%),
-    #0b0d10;
 }
 
 button,
@@ -38,10 +45,29 @@ button {
 
 button:disabled {
   cursor: not-allowed;
+  opacity: 0.6;
 }
 
+button:disabled:hover {
+  transform: none !important;
+}
+
+/* 表单控件的禁用状态 */
+input:disabled,
+select:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+/* 动态::selection颜色 */
 ::selection {
-  background: rgba(73, 220, 177, 0.28);
+  background: var(--selection-bg);
+}
+
+/* 为浅色模式设置不同的::selection颜色 */
+:root:not(.dark) {
+  --selection-bg: rgba(52, 211, 153, 0.28); /* emerald-500 with opacity */
 }
 
 .scrollbar-thin {
@@ -61,8 +87,85 @@ button:disabled {
 
 .focus-ring {
   outline: none;
+  transition: box-shadow 0.15s ease;
 }
 
 .focus-ring:focus-visible {
   box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.42);
+}
+
+/* 浅色模式下的focus-ring */
+:root:not(.dark) .focus-ring:focus-visible {
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.5); /* 蓝色更明显 */
+}
+
+/* 按钮的交互效果 */
+button {
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.1s ease;
+}
+
+button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+/* 状态指示器动画 */
+@keyframes statusPulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+.animate-status-pulse {
+  animation: statusPulse 2s ease-in-out infinite;
+}
+
+/* 系统运行状态指示器 */
+.system-status-active::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #49dcb1, #58a6ff, #49dcb1);
+  background-size: 200% 100%;
+  animation: gradientShift 3s linear infinite;
+  border-radius: 1px;
+}
+
+@keyframes gradientShift {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* 智能体卡片展开动画 */
+.agent-expand-enter-active,
+.agent-expand-leave-active {
+  transition: all 0.3s ease;
+  overflow: hidden;
+}
+
+.agent-expand-enter-from,
+.agent-expand-leave-to {
+  max-height: 0;
+  opacity: 0;
+  transform: translateY(-10px);
+}
+
+.agent-expand-enter-to,
+.agent-expand-leave-from {
+  max-height: 500px;
+  opacity: 1;
+  transform: translateY(0);
 }
