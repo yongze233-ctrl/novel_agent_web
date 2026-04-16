@@ -1,8 +1,11 @@
 <script setup>
 import { computed, inject, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+
+import { persistAuthSession, resolveAuthRedirect } from '@/utils/auth'
 
 const router = useRouter()
+const route = useRoute()
 const isDark = inject('theme-is-dark', ref(true))
 
 const activeMode = ref('login')
@@ -30,6 +33,7 @@ const loginErrors = ref({})
 const phoneErrors = ref({})
 const registerErrors = ref({})
 const isSubmitting = ref(false)
+const redirectTarget = computed(() => resolveAuthRedirect(route.query.redirect))
 
 const cardClass = computed(() =>
   isDark.value
@@ -120,7 +124,8 @@ async function handleLogin() {
   }
 
   await simulateSubmit()
-  await router.push('/')
+  persistAuthSession()
+  await router.push(redirectTarget.value)
 }
 
 async function handlePhoneLogin() {
@@ -143,7 +148,8 @@ async function handlePhoneLogin() {
   }
 
   await simulateSubmit()
-  await router.push('/')
+  persistAuthSession()
+  await router.push(redirectTarget.value)
 }
 
 async function handleRegister() {

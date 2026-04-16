@@ -7,7 +7,7 @@ defineProps(['isDark'])
 const navItems = [
   {
     name: '创作大厅',
-    path: '/',
+    path: '/studio',
     icon: 'home',
     caption: '作品与状态',
   },
@@ -33,7 +33,7 @@ const navItems = [
       ? 'border-white/10 bg-dark-card/95' 
       : 'border-light-card-border bg-light-card/95'
   ]">
-    <RouterLink to="/" class="focus-ring flex items-center gap-3 rounded-lg p-2 lg:hidden">
+    <RouterLink to="/studio" class="focus-ring flex items-center gap-3 rounded-lg p-2 lg:hidden">
       <div :class="[
         'grid h-10 w-10 place-items-center rounded-lg',
         isDark ? 'bg-dark-primary text-[#07100d]' : 'bg-light-primary text-white'

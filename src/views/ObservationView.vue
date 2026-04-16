@@ -1,5 +1,6 @@
 <script setup>
 import { onBeforeUnmount, onMounted, inject, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import ChapterMap from '@/components/ChapterMap.vue'
 import LivePreview from '@/components/LivePreview.vue'
@@ -10,6 +11,7 @@ import TerminalStream from '@/components/TerminalStream.vue'
 import AgentCollaboration from '@/components/AgentCollaboration.vue'
 import { useStudioStore } from '@/stores/studio'
 
+const router = useRouter()
 const studio = useStudioStore()
 const isDark = inject('theme-is-dark', true)
 const leftPanelTab = ref('agents') // 'control' 或 'agents'
@@ -18,15 +20,18 @@ onMounted(async () => {
   if (!studio.project) {
     await studio.loadHome()
   }
+
+  if (!studio.project?.projectRoot) {
+    await router.replace('/studio')
+    return
+  }
+
   await studio.loadStatus()
   studio.startPolling()
 })
 
 onBeforeUnmount(() => {
-  if (studio.pollTimer) {
-    clearInterval(studio.pollTimer)
-    studio.pollTimer = null
-  }
+  studio.stopPolling()
 })
 </script>
 
