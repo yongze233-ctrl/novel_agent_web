@@ -10,7 +10,7 @@ export default {
         mono: ['JetBrains Mono', 'SFMono-Regular', 'Consolas', 'monospace'],
       },
       colors: {
-        // 浅色模式颜色 (马良写作风格)
+        // 浅色模式颜色
         light: {
           background: '#f9f8f5', // rgb(249, 248, 245)
           foreground: '#0d0d0d', // rgb(13, 13, 13)
@@ -37,7 +37,7 @@ export default {
         'card-dark': '0 4px 16px rgba(0, 0, 0, 0.32), 0 2px 4px rgba(0, 0, 0, 0.16)',
       },
       maxWidth: {
-        'container': '1280px', // 马良写作的容器宽度
+        'container': '1280px',
       },
       keyframes: {
         pulseSoft: {

@@ -28,9 +28,9 @@ async function openObservation(id, autoStart = false) {
 
 <template>
   <div class="min-h-screen" :class="isDark ? 'bg-[#0b0d10]' : 'bg-[#f9f8f5]'">
-    <!-- 主容器 (马良写作 1280px 宽度) -->
+    <!-- 主容器 (1280px 宽度) -->
     <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
-      <!-- 英雄区域 (马良写作风格) -->
+      <!-- 英雄区域 -->
       <div :class="[
         'mb-10 overflow-hidden rounded-2xl p-8 lg:p-10',
         isDark 
