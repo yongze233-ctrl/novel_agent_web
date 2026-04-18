@@ -219,15 +219,6 @@ function formatTime(value) {
         <span>{{ Number(project?.targetChapters) || 0 }} 章</span>
       </div>
 
-      <div class="maliang-outline-empty">
-        <div class="maliang-outline-title">写作启动清单</div>
-        <ul>
-          <li :class="project?.projectId ? 'done' : ''">填写标题、题材与项目目录</li>
-          <li :class="project?.projectId ? 'done' : ''">生成并确认大纲</li>
-          <li :class="project?.projectId ? 'done' : ''">配置卷章规模与节奏</li>
-          <li :class="project?.projectId ? 'done' : ''">创建小说并进入观测站</li>
-        </ul>
-      </div>
     </aside>
 
     <main class="maliang-main">

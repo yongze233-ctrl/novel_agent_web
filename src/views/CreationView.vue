@@ -499,7 +499,7 @@ function escapeHtml(text) {
                 <textarea v-model="form.intro" class="maliang-textarea" rows="6" placeholder="用一段话说明故事核心冲突与主角处境" />
                 <p v-if="fieldError('intro')" class="maliang-field-error">{{ fieldError('intro') }}</p>
 
-                <div class="maliang-grid two-col compact-top">
+                <div class="maliang-grid two-col compact-top maliang-foundation-detail-stack">
                   <div>
                     <label class="maliang-label">背景设定</label>
                     <textarea v-model="form.background" class="maliang-textarea small" rows="5" placeholder="世界观、时代背景、重要规则" />
@@ -1141,6 +1141,14 @@ function escapeHtml(text) {
 
 .maliang-outline-workspace {
   align-items: stretch;
+}
+
+.maliang-foundation-detail-stack {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.maliang-foundation-detail-stack .maliang-textarea.small {
+  min-height: 152px;
 }
 
 .maliang-outline-preview-panel {

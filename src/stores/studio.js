@@ -389,8 +389,10 @@ export const useStudioStore = defineStore('studio', {
 
         this.savedForge = created
 
+        const projectId = created?.saved?.projectId
+
         this.applyProject({
-          projectId: created?.saved?.projectId,
+          projectId,
           projectRoot: created?.saved?.projectRoot || forgePayload.projectRoot,
           title: forgePayload.title,
           genre: forgePayload.genre,
@@ -400,14 +402,20 @@ export const useStudioStore = defineStore('studio', {
           status: created?.initialized?.status || 'ready',
         })
 
-        if (created?.saved?.projectId) {
-          await this.loadStatus({
-            projectId: created.saved.projectId,
-            silent: true,
-          })
+        if (!projectId) {
+          throw new Error('项目创建成功但未返回 projectId，无法启动 Runner。')
         }
 
-        await this.loadHome()
+        await api.startRunner(projectId, {
+          maxSteps: 200000,
+          sleepSeconds: 1,
+        })
+
+        this.applyProject({
+          projectId,
+          status: 'running',
+        })
+
         return created
       } catch (error) {
         this.forgeError = getErrorMessage(error)
