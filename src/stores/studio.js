@@ -3,20 +3,24 @@ import { defineStore } from 'pinia'
 import { api } from '@/services/api'
 
 const STATUS_LABELS = {
-  ready: '待命',
+  ready: '待运行',
   running: '创作中',
   paused: '已暂停',
-  awaiting_human: '待人工',
-  done: '已完结',
+  awaiting_human: '等待人工确认',
+  error: '运行异常',
+  done: '已完成',
+  unknown: '未知状态',
 }
 
 const CHUNK_STATUS_LABELS = {
-  idle: '待命',
+  idle: '待运行',
   planned: '已规划',
-  writing: '创作中',
-  written: '待审核',
+  writing: '写作中',
+  written: '已写完',
   reviewing: '审核中',
-  reviewed: '已审核',
+  reviewed: '审核通过',
+  rejected: '已退稿',
+  committed: '已入库',
   review_blocked: '审核阻塞',
   reducing: '整理中',
 }
@@ -27,10 +31,10 @@ const EMPTY_WORK = {
   projectRoot: '',
   title: '尚未连接项目',
   genre: '未加载',
-  status: '待命',
+  status: '待运行',
   statusCode: 'ready',
   words: 0,
-  updatedAt: '无',
+  updatedAt: '暂无',
   progress: 0,
   accent: '#49dcb1',
   cover: 'linear-gradient(135deg, #172033 0%, #58a6ff 48%, #49dcb1 100%)',
@@ -54,7 +58,7 @@ function clamp(value, min, max) {
 }
 
 function formatDateTime(value) {
-  if (!value) return '无'
+  if (!value) return '暂无'
 
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
@@ -68,7 +72,7 @@ function formatDateTime(value) {
 }
 
 function statusLabel(status) {
-  return STATUS_LABELS[status] ?? status ?? '未知'
+  return STATUS_LABELS[status] ?? status ?? STATUS_LABELS.unknown
 }
 
 function chunkStatusLabel(status) {
@@ -81,8 +85,10 @@ function projectAccent(status) {
     running: '#49dcb1',
     paused: '#f778ba',
     awaiting_human: '#ffd166',
+    error: '#f778ba',
     done: '#8fc5ff',
   }
+
   return map[status] ?? '#49dcb1'
 }
 
@@ -101,7 +107,7 @@ function buildWork(project, summary, statusSnapshot) {
   if (!project) return { ...EMPTY_WORK }
 
   const stableChapterCount = estimateStableChapterCount(project, summary)
-  const targetChapters = project.targetChapters || 0
+  const targetChapters = Number(project.targetChapters) || 0
   const progress = targetChapters ? clamp((stableChapterCount / targetChapters) * 100, 0, 100) : 0
   const nextChapterNumber = summary?.nextChapterNumber ?? project.nextChapterNumber
   const currentVolume = summary?.currentVolume ?? project.currentVolume
@@ -113,7 +119,7 @@ function buildWork(project, summary, statusSnapshot) {
     title: project.title || '未命名项目',
     genre: project.genre || '未分类',
     status: statusLabel(project.status),
-    statusCode: project.status,
+    statusCode: project.status || 'unknown',
     words: stableChapterCount,
     updatedAt: formatDateTime(project.lastRunnerHeartbeat),
     progress,
@@ -136,7 +142,7 @@ function buildWork(project, summary, statusSnapshot) {
 function mapTimelineToChapters(timeline, nextChapterNumber) {
   if (Array.isArray(timeline) && timeline.length) {
     return timeline.map((item) => ({
-      title: `第${item.chapterNumber}章`,
+      title: item.chapterNumber ? `第${item.chapterNumber}章` : '章节',
       status: chapterStatus(item.status, item.chapterNumber, nextChapterNumber),
       rawStatus: item.status,
     }))
@@ -157,7 +163,7 @@ function mapTimelineToChapters(timeline, nextChapterNumber) {
 
 function chapterStatus(status, chapterNumber, nextChapterNumber) {
   if (['committed', 'done', 'reviewed', 'pass', 'pass_with_notes'].includes(status)) return 'done'
-  if (['pending', 'planned', 'writing', 'written', 'reviewing', 'review_blocked', 'failed_draft_archived'].includes(status)) return 'active'
+  if (['pending', 'planned', 'writing', 'written', 'reviewing', 'review_blocked', 'failed_draft_archived', 'rejected'].includes(status)) return 'active'
   if (chapterNumber === nextChapterNumber) return 'active'
   return 'idle'
 }
@@ -189,6 +195,7 @@ function levelToType(level) {
     warning: 'Warn',
     error: 'Error',
   }
+
   return map[level] ?? 'Info'
 }
 
@@ -219,7 +226,7 @@ function buildForgePayload(payload) {
     authorStyleSkill: payload.authorStyleSkill,
     targetChapters: Number(payload.targetChapters) || 500,
     targetVolumes: Number(payload.targetVolumes) || 10,
-    intro: payload.intro,
+    intro: payload.intro?.trim() || '',
   }
 }
 
@@ -231,7 +238,7 @@ function previewChapterNumber(snapshot) {
 }
 
 function shouldLoadDraft(snapshot) {
-  return ['writing', 'written', 'reviewing', 'review_blocked'].includes(snapshot?.activeChunk?.status)
+  return ['writing', 'written', 'reviewing', 'review_blocked', 'rejected'].includes(snapshot?.activeChunk?.status)
 }
 
 export const useStudioStore = defineStore('studio', {
@@ -240,6 +247,7 @@ export const useStudioStore = defineStore('studio', {
     project: null,
     homeSummary: null,
     statusSnapshot: null,
+    runnerState: null,
     chapterPreview: null,
     styleSkills: [],
     outlineDraft: '',
@@ -272,6 +280,7 @@ export const useStudioStore = defineStore('studio', {
     },
     previewTitle(state) {
       if (state.chapterPreview?.title) return state.chapterPreview.title
+
       const chapterNumber = previewChapterNumber(state.statusSnapshot)
       return chapterNumber ? `第${chapterNumber}章` : state.project?.title || '章节预览'
     },
@@ -282,16 +291,24 @@ export const useStudioStore = defineStore('studio', {
       const runtime = state.statusSnapshot?.runtime || {}
       const project = state.statusSnapshot?.project || state.project || {}
       const summary = state.homeSummary || {}
+
       return {
         stableChapterCount: summary.stableChapterCount ?? estimateStableChapterCount(project, summary),
         nextChapterNumber: summary.nextChapterNumber ?? project.nextChapterNumber ?? '-',
         queuePending: runtime.queuePending ?? summary.queuePending ?? 0,
         promptFeedbackPending: runtime.promptFeedbackPending ?? summary.promptFeedbackPending ?? 0,
         pendingHumanCommands: runtime.pendingHumanCommands ?? 0,
-        latestScore: state.statusSnapshot?.latestScore?.score ?? '-',
+        latestScore: state.statusSnapshot?.latestScore?.score ?? summary.latestScore ?? '-',
         writerPromptVersion: project.writerPromptVersion ?? '-',
-        latestChunkPack: runtime.latestChunkPack || '无',
+        latestChunkPack: runtime.latestChunkPack || '暂无',
+        todayWords: summary.todayWords ?? 0,
       }
+    },
+    recentEvents(state) {
+      return state.statusSnapshot?.recentEvents || []
+    },
+    currentChapter(state) {
+      return state.statusSnapshot?.activeChunk?.chapters?.[0] || null
     },
   },
   actions: {
@@ -301,7 +318,14 @@ export const useStudioStore = defineStore('studio', {
 
       try {
         const [projectResponse, homeResponse] = await Promise.all([api.getCurrentProject(), api.getHomeDashboard()])
-        this.applyProject(projectResponse?.project)
+
+        if (projectResponse?.project) {
+          this.applyProject(projectResponse.project)
+        } else if (!this.project) {
+          this.project = null
+          this.activeWorkId = ''
+        }
+
         this.homeSummary = homeResponse?.summary || null
         this.connection = 'connected'
       } catch (error) {
@@ -349,7 +373,7 @@ export const useStudioStore = defineStore('studio', {
 
       try {
         const forgePayload = buildForgePayload(payload)
-        let outlineMarkdown = payload.outlineMarkdown || this.outlineDraft
+        let outlineMarkdown = (payload.outlineMarkdown || this.outlineDraft || '').trim()
 
         if (!outlineMarkdown) {
           const draft = await api.createOutlineDraft(forgePayload)
@@ -357,25 +381,34 @@ export const useStudioStore = defineStore('studio', {
           this.outlineDraft = outlineMarkdown
         }
 
-        const saved = await api.saveForge({
+        const created = await api.createProject({
           ...forgePayload,
           outlineMarkdown,
+          chunkSize: Number(payload.chunkSize) || 1,
         })
-        this.savedForge = saved
 
-        await api.initProject({
-          projectRoot: forgePayload.projectRoot,
+        this.savedForge = created
+
+        this.applyProject({
+          projectId: created?.saved?.projectId,
+          projectRoot: created?.saved?.projectRoot || forgePayload.projectRoot,
           title: forgePayload.title,
           genre: forgePayload.genre,
           targetChapters: forgePayload.targetChapters,
           targetVolumes: forgePayload.targetVolumes,
-          chunkSize: Number(payload.chunkSize) || 1,
-          humanTimeoutHours: Number(payload.humanTimeoutHours) || 48,
+          styleSkillId: forgePayload.authorStyleSkill,
+          status: created?.initialized?.status || 'ready',
         })
 
+        if (created?.saved?.projectId) {
+          await this.loadStatus({
+            projectId: created.saved.projectId,
+            silent: true,
+          })
+        }
+
         await this.loadHome()
-        await this.loadStatus()
-        return saved
+        return created
       } catch (error) {
         this.forgeError = getErrorMessage(error)
         throw error
@@ -388,12 +421,13 @@ export const useStudioStore = defineStore('studio', {
       this.statusError = ''
 
       try {
-        if (!this.project && !options.projectRoot) {
+        if (!this.project && !options.projectId) {
           await this.loadHome()
         }
 
-        const projectRoot = options.projectRoot || this.project?.projectRoot || this.activeWork.projectRoot
-        const response = await api.getStatus(projectRoot)
+        const projectId = options.projectId || this.project?.projectId || this.activeWork.projectId
+        const response = await api.getStatus(projectId)
+
         this.statusSnapshot = response
         this.applyProject(response?.project)
         this.homeSummary = {
@@ -403,11 +437,15 @@ export const useStudioStore = defineStore('studio', {
           status: response?.project?.status ?? this.homeSummary?.status,
           queuePending: response?.runtime?.queuePending ?? this.homeSummary?.queuePending,
           promptFeedbackPending: response?.runtime?.promptFeedbackPending ?? this.homeSummary?.promptFeedbackPending,
+          latestScore: response?.latestScore?.score ?? this.homeSummary?.latestScore,
         }
         this.logs = eventsToLogs(response?.recentEvents)
         this.connection = 'connected'
         this.lastUpdatedAt = clock()
-        await this.loadChapterPreview()
+        await Promise.all([
+          this.loadChapterPreview(),
+          this.loadRunnerState({ projectId, silent: true }),
+        ])
       } catch (error) {
         this.connection = 'disconnected'
         this.statusError = getErrorMessage(error)
@@ -421,9 +459,29 @@ export const useStudioStore = defineStore('studio', {
         this.loadingStatus = false
       }
     },
+    async loadRunnerState(options = {}) {
+      const projectId = options.projectId || this.project?.projectId
+      if (!projectId) {
+        this.runnerState = null
+        return null
+      }
+
+      try {
+        const state = await api.getRunnerState(projectId)
+        this.runnerState = state
+        return state
+      } catch (error) {
+        if (!options.silent) {
+          this.statusError = getErrorMessage(error)
+        }
+        this.runnerState = null
+        return null
+      }
+    },
     async loadChapterPreview() {
       const projectId = this.project?.projectId
       const chapterNumber = previewChapterNumber(this.statusSnapshot)
+
       if (!projectId || !chapterNumber) {
         this.chapterPreview = null
         return
@@ -433,6 +491,7 @@ export const useStudioStore = defineStore('studio', {
 
       try {
         let response = null
+
         if (shouldLoadDraft(this.statusSnapshot)) {
           try {
             response = await api.getChapterDraft(projectId, chapterNumber)
@@ -504,6 +563,27 @@ export const useStudioStore = defineStore('studio', {
       try {
         await api.stopRunner(this.project.projectId)
         await this.loadStatus()
+        this.stopPolling()
+      } catch (error) {
+        this.statusError = getErrorMessage(error)
+        throw error
+      } finally {
+        this.runnerBusy = false
+      }
+    },
+    async resumeAgent() {
+      if (!this.project?.projectId) return
+
+      this.runnerBusy = true
+      this.statusError = ''
+
+      try {
+        await api.resumeRunner(this.project.projectId, {
+          maxSteps: 200000,
+          sleepSeconds: 1,
+        })
+        await this.loadStatus()
+        this.startPolling()
       } catch (error) {
         this.statusError = getErrorMessage(error)
         throw error
@@ -533,11 +613,14 @@ export const useStudioStore = defineStore('studio', {
         this.runnerBusy = false
       }
     },
-    startPolling() {
+    startPolling(intervalMs = 5000) {
       this.stopPolling()
+
+      if (typeof window === 'undefined') return
+
       this.pollTimer = window.setInterval(() => {
-        this.loadStatus({ silent: true })
-      }, 5000)
+        void this.loadStatus({ silent: true })
+      }, intervalMs)
     },
     stopPolling() {
       if (this.pollTimer) {
