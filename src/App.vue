@@ -10,8 +10,8 @@ const isDark = ref(true)
 provide('theme-is-dark', isDark)
 
 const isLoginPage = computed(() => route.name === 'login')
-const isCreationWorkspace = computed(() => route.name === 'creation')
-const hasSidebar = computed(() => route.name === 'observation')
+const isWorkspaceRoute = computed(() => ['creation', 'observation'].includes(route.name))
+const hasSidebar = computed(() => false)
 
 onMounted(() => {
   const saved = localStorage.getItem('theme')
@@ -39,7 +39,7 @@ function toggleTheme() {
 <template>
   <div :class="[
     'min-h-screen transition-colors duration-300',
-    isCreationWorkspace
+    isWorkspaceRoute
       ? 'bg-[#efe2c8] text-[#4b3425]'
       : isDark
         ? 'bg-dark-background text-dark-foreground'
@@ -49,7 +49,7 @@ function toggleTheme() {
       <RouterView />
     </template>
 
-    <template v-else-if="isCreationWorkspace">
+    <template v-else-if="isWorkspaceRoute">
       <RouterView />
     </template>
 

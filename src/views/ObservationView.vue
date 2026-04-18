@@ -2,8 +2,6 @@
 import { computed, inject, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-import LivePreview from '@/components/LivePreview.vue'
-import StatusBadge from '@/components/StatusBadge.vue'
 import { useStudioStore } from '@/stores/studio'
 
 const router = useRouter()
@@ -29,7 +27,7 @@ const runnerAliveLabel = computed(() => {
 const topFacts = computed(() => [
   { label: '当前卷', value: project.value?.currentVolume || '暂无' },
   { label: '下一章', value: project.value?.nextChapterNumber || '—' },
-  { label: '状态', value: statusLabel(projectStatus.value) },
+  { label: '运行状态', value: statusLabel(projectStatus.value) },
   { label: '当前 Skill', value: project.value?.styleSkillId || '未绑定' },
 ])
 
@@ -39,6 +37,17 @@ const runtimeCards = computed(() => [
   { label: '待反馈提示', value: runtime.value.promptFeedbackPending ?? 0 },
   { label: '最新 Chunk Pack', value: runtime.value.latestChunkPack || '暂无' },
 ])
+
+const runnerCards = computed(() => [
+  { label: '进程状态', value: runnerAliveLabel.value },
+  { label: 'PID', value: runnerState.value?.pid ?? '暂无' },
+  { label: 'Started At', value: formatTime(runnerState.value?.startedAt) },
+  { label: 'Log Path', value: runnerState.value?.logPath || '暂无' },
+])
+const visibleStatusError = computed(() => {
+  const message = (studio.statusError || '').trim()
+  return message && message !== 'Failed to fetch' ? message : ''
+})
 
 const buttonState = computed(() => {
   const status = projectStatus.value
@@ -141,30 +150,18 @@ function decisionLabel(decision) {
   return map[decision] || decision || '暂无'
 }
 
-function decisionClass(decision) {
+function timelineTone(status) {
   const map = {
-    pass: isDark.value ? 'bg-emerald-500/15 text-emerald-300' : 'bg-emerald-50 text-emerald-700',
-    pass_with_notes: isDark.value ? 'bg-amber-500/15 text-amber-200' : 'bg-amber-50 text-amber-700',
-    revise_same_chapter: isDark.value ? 'bg-rose-500/15 text-rose-300' : 'bg-rose-50 text-rose-700',
-    replan_next_window: isDark.value ? 'bg-orange-500/15 text-orange-200' : 'bg-orange-50 text-orange-700',
-    human_review_required: isDark.value ? 'bg-fuchsia-500/15 text-fuchsia-200' : 'bg-fuchsia-50 text-fuchsia-700',
+    committed: 'olive',
+    reviewed: 'olive',
+    reviewing: 'amber',
+    writing: 'blue',
+    planned: 'plain',
+    pending: 'plain',
+    rejected: 'rose',
   }
 
-  return map[decision] || (isDark.value ? 'bg-white/10 text-white' : 'bg-black/5 text-black')
-}
-
-function timelineStateClass(status) {
-  const map = {
-    committed: isDark.value ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200' : 'border-emerald-300 bg-emerald-50 text-emerald-700',
-    reviewed: isDark.value ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200' : 'border-emerald-300 bg-emerald-50 text-emerald-700',
-    reviewing: isDark.value ? 'border-amber-400/35 bg-amber-500/10 text-amber-200' : 'border-amber-300 bg-amber-50 text-amber-700',
-    writing: isDark.value ? 'border-sky-400/35 bg-sky-500/10 text-sky-200' : 'border-sky-300 bg-sky-50 text-sky-700',
-    planned: isDark.value ? 'border-white/15 bg-white/5 text-white' : 'border-black/10 bg-[#f8f6ef] text-gray-700',
-    pending: isDark.value ? 'border-white/15 bg-white/5 text-white' : 'border-black/10 bg-[#f8f6ef] text-gray-700',
-    rejected: isDark.value ? 'border-rose-400/35 bg-rose-500/10 text-rose-200' : 'border-rose-300 bg-rose-50 text-rose-700',
-  }
-
-  return map[status] || (isDark.value ? 'border-white/15 bg-white/5 text-white' : 'border-black/10 bg-[#f8f6ef] text-gray-700')
+  return map[status] || 'plain'
 }
 
 function eventLevelLabel(level) {
@@ -194,341 +191,675 @@ function formatTime(value) {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <section
-      :class="[
-        'rounded-3xl border p-6 lg:p-8',
-        isDark ? 'border-white/10 bg-white/[0.045]' : 'border-black/10 bg-white shadow-sm',
-      ]"
-    >
-      <div class="flex flex-col gap-6 xl:flex-row xl:items-start xl:justify-between">
-        <div class="max-w-3xl">
-          <p :class="['text-sm font-medium', isDark ? 'text-[#49dcb1]' : 'text-emerald-600']">Runtime Observatory</p>
-          <h1
-            :class="['mt-2 text-3xl font-semibold tracking-tight sm:text-4xl', isDark ? 'text-white' : 'text-[#0d0d0d]']"
-            style="font-family: 'Lora', serif;"
-          >
-            写作观测站
-          </h1>
-          <p :class="['mt-3 text-sm leading-6 sm:text-base', isDark ? 'text-[#aeb8c5]' : 'text-gray-700']">
-            这里不是炫技看板，而是运行监控台。你需要看到项目是否在跑、当前章节卡在哪一步、评分如何、Runner 是否真的活着。
+  <div class="maliang-shell min-h-screen text-[#4b3425]">
+    <aside class="maliang-sidebar">
+      <div class="maliang-project-card">
+        <div class="maliang-book-icon">书</div>
+        <div class="min-w-0 flex-1">
+          <p class="maliang-sidebar-caption">当前项目</p>
+          <div class="truncate text-lg font-semibold">{{ project?.title || '未命名新书' }}</div>
+        </div>
+        <button class="maliang-icon-button" type="button" @click="router.push('/studio')">←</button>
+      </div>
+
+      <div class="maliang-tabs">
+        <button type="button" class="maliang-tab">设定</button>
+        <button type="button" class="maliang-tab">章纲</button>
+        <button type="button" class="maliang-tab maliang-tab-active">目录</button>
+      </div>
+
+      <div class="maliang-search-box">
+        <span>⌕</span>
+        <input type="text" disabled placeholder="搜索章节…" />
+      </div>
+
+      <div class="maliang-sidebar-stats">
+        <span>{{ Number(project?.targetVolumes) || 0 }} 卷</span>
+        <span>·</span>
+        <span>{{ Number(project?.targetChapters) || 0 }} 章</span>
+      </div>
+
+      <div class="maliang-outline-empty">
+        <div class="maliang-outline-title">写作启动清单</div>
+        <ul>
+          <li :class="project?.projectId ? 'done' : ''">填写标题、题材与项目目录</li>
+          <li :class="project?.projectId ? 'done' : ''">生成并确认大纲</li>
+          <li :class="project?.projectId ? 'done' : ''">配置卷章规模与节奏</li>
+          <li :class="project?.projectId ? 'done' : ''">创建小说并进入观测站</li>
+        </ul>
+      </div>
+    </aside>
+
+    <main class="maliang-main">
+      <header class="maliang-topbar">
+        <div class="maliang-topbar-left">
+          <button type="button" class="maliang-nav-button" @click="router.push('/studio')">返回</button>
+          <button type="button" class="maliang-nav-button" @click="router.push('/creation')">写作</button>
+          <button type="button" class="maliang-nav-button maliang-nav-button-active" @click="router.push('/observation')">写作观测站</button>
+        </div>
+        <div class="maliang-topbar-right">
+          <button type="button" class="maliang-pill-button" @click="router.push('/creation')">AI 助手</button>
+        </div>
+      </header>
+
+      <section class="maliang-hero-card slim-hero">
+        <div>
+          <p class="maliang-eyebrow">Runtime Observatory</p>
+          <h1>{{ project?.title || '写作观测站' }}</h1>
+          <p class="maliang-hero-copy">
+            我把右侧复杂信息抽掉了，主区只保留“当前章节、评分、运行状态、正文预览、事件流”这些最重要的内容，整体更像参考页那种留白更足的工作区。
           </p>
         </div>
-
-        <div class="flex flex-wrap gap-3">
-          <button
-            type="button"
-            :class="[
-              'focus-ring inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-semibold transition',
-              isDark ? 'border border-white/10 bg-white/[0.04] text-white hover:bg-white/[0.08]' : 'border border-black/10 bg-black/[0.04] text-black hover:bg-black/[0.08]',
-            ]"
-            @click="refreshStatus()"
-          >
-            {{ studio.loadingStatus ? '刷新中...' : '手动刷新' }}
-          </button>
-          <button
-            type="button"
-            :class="[
-              'focus-ring inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-semibold transition',
-              isDark ? 'border border-white/10 bg-white/[0.04] text-white hover:bg-white/[0.08]' : 'border border-black/10 bg-black/[0.04] text-black hover:bg-black/[0.08]',
-            ]"
-            @click="router.push('/creation')"
-          >
-            返回灵感孵化器
-          </button>
-        </div>
-      </div>
-
-      <div class="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div
-          v-for="fact in topFacts"
-          :key="fact.label"
-          :class="[
-            'rounded-2xl border px-4 py-4',
-            isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]',
-          ]"
-        >
-          <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">{{ fact.label }}</div>
-          <div :class="['mt-2 text-base font-semibold break-all', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ fact.value }}</div>
-        </div>
-      </div>
-    </section>
-
-    <div v-if="studio.statusError" :class="[
-      'rounded-2xl border px-4 py-3 text-sm',
-      isDark ? 'border-[#f778ba]/35 bg-[#f778ba]/10 text-[#ffb6d5]' : 'border-rose-400/35 bg-rose-400/10 text-rose-700',
-    ]">
-      {{ studio.statusError }}
-    </div>
-
-    <div class="grid gap-6 xl:grid-cols-3">
-      <section
-        :class="[
-          'rounded-2xl border p-6',
-          isDark ? 'border-white/10 bg-white/[0.045]' : 'border-black/10 bg-white shadow-sm',
-        ]"
-      >
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <h2 :class="['text-xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">当前章节主卡</h2>
-            <p :class="['mt-2 text-sm leading-6', isDark ? 'text-[#8893a3]' : 'text-gray-600']">聚焦当前正在处理的章节、阶段、重写次数与修订原因。</p>
-          </div>
-          <StatusBadge :status="chapterStatusLabel(activeChunk?.status || projectStatus)" />
-        </div>
-
-        <div v-if="currentChapter" class="mt-6 space-y-4">
-          <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-            <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">当前章号</div>
-            <div :class="['mt-2 text-3xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">第{{ currentChapter.chapterNumber }}章</div>
-          </div>
-          <dl class="grid gap-4 md:grid-cols-2">
-            <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-              <dt :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">当前阶段</dt>
-              <dd :class="['mt-2 text-sm font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ chapterStatusLabel(currentChapter.status || activeChunk?.status) }}</dd>
-            </div>
-            <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-              <dt :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">重写次数</dt>
-              <dd :class="['mt-2 text-sm font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ currentChapter.rewriteAttempt ?? 0 }}</dd>
-            </div>
-          </dl>
-          <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-            <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">Rewrite Notes</div>
-            <div v-if="currentChapter.rewriteNotes?.length" class="mt-3 flex flex-wrap gap-2">
-              <span
-                v-for="note in currentChapter.rewriteNotes"
-                :key="note"
-                :class="['rounded-full px-3 py-1 text-xs font-medium', isDark ? 'bg-white/10 text-white' : 'bg-black/5 text-black']"
-              >
-                {{ note }}
-              </span>
-            </div>
-            <p v-else :class="['mt-2 text-sm', isDark ? 'text-[#aeb8c5]' : 'text-gray-600']">当前没有 rewrite notes。</p>
-          </div>
-        </div>
-
-        <div v-else :class="['mt-6 rounded-2xl border px-4 py-5 text-sm leading-6', isDark ? 'border-white/10 bg-[#0b1220]/70 text-[#aeb8c5]' : 'border-black/10 bg-[#f8f6ef] text-gray-600']">
-          当前暂无进行中的章节。可能项目尚未启动，或当前运行窗口还未分配 active chunk。
+        <div class="maliang-hero-actions compact-actions">
+          <button type="button" class="maliang-primary-action" :disabled="!buttonState.canStart" @click="handleStart">开始运行</button>
+          <button type="button" class="maliang-secondary-action" @click="router.push('/creation')">返回创作启动页</button>
         </div>
       </section>
 
-      <section
-        :class="[
-          'rounded-2xl border p-6',
-          isDark ? 'border-white/10 bg-white/[0.045]' : 'border-black/10 bg-white shadow-sm',
-        ]"
-      >
-        <h2 :class="['text-xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">最近评分卡</h2>
-        <p :class="['mt-2 text-sm leading-6', isDark ? 'text-[#8893a3]' : 'text-gray-600']">用户需要快速判断上一章是顺利通过，还是已经进入重写/人工复核分支。</p>
+      <section class="maliang-quick-grid compact-facts">
+        <article v-for="fact in topFacts" :key="fact.label" class="maliang-quick-card info-card compact-card">
+          <span class="maliang-quick-index">{{ fact.label }}</span>
+          <strong>{{ fact.value }}</strong>
+        </article>
+      </section>
 
-        <div v-if="latestScore" class="mt-6 space-y-4">
-          <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-            <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">最新评分</div>
-            <div :class="['mt-2 text-4xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ latestScore.score }}</div>
-          </div>
-          <div class="grid gap-4 md:grid-cols-2">
-            <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-              <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">Decision</div>
-              <div class="mt-3">
-                <span :class="['inline-flex rounded-full px-3 py-1 text-xs font-semibold', decisionClass(latestScore.decision)]">
-                  {{ decisionLabel(latestScore.decision) }}
-                </span>
+      <div v-if="visibleStatusError" class="maliang-error-banner">
+        {{ visibleStatusError }}
+      </div>
+
+      <section class="maliang-canvas">
+        <div class="maliang-grid two-col balanced-grid">
+          <section class="maliang-panel current-panel">
+            <div class="maliang-section-title-row">
+              <div>
+                <p class="maliang-eyebrow">当前章节</p>
+                <h2>当前章节主卡</h2>
               </div>
+              <span class="maliang-status-pill">{{ chapterStatusLabel(activeChunk?.status || projectStatus) }}</span>
             </div>
-            <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-              <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">Technical Gate</div>
-              <div :class="['mt-2 text-sm font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ latestScore.technicalGate || '暂无' }}</div>
-            </div>
-          </div>
-        </div>
 
-        <div v-else :class="['mt-6 rounded-2xl border px-4 py-5 text-sm leading-6', isDark ? 'border-white/10 bg-[#0b1220]/70 text-[#aeb8c5]' : 'border-black/10 bg-[#f8f6ef] text-gray-600']">
-          暂无最近评分，可能项目还未产出完成章节。
-        </div>
-      </section>
-
-      <section
-        :class="[
-          'rounded-2xl border p-6',
-          isDark ? 'border-white/10 bg-white/[0.045]' : 'border-black/10 bg-white shadow-sm',
-        ]"
-      >
-        <h2 :class="['text-xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">Runner 状态卡</h2>
-        <p :class="['mt-2 text-sm leading-6', isDark ? 'text-[#8893a3]' : 'text-gray-600']">区分“页面还能轮询”与“后台 Runner 真在跑”这两件事。</p>
-
-        <div class="mt-6 grid gap-4">
-          <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-            <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">进程状态</div>
-            <div :class="['mt-2 text-xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ runnerAliveLabel }}</div>
-          </div>
-          <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-            <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">PID</div>
-            <div :class="['mt-2 text-sm font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ runnerState?.pid ?? '暂无' }}</div>
-          </div>
-          <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-            <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">Started At</div>
-            <div :class="['mt-2 text-sm break-all', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ formatTime(runnerState?.startedAt) }}</div>
-          </div>
-          <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-            <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">Log Path</div>
-            <div :class="['mt-2 text-sm break-all', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ runnerState?.logPath || '暂无' }}</div>
-          </div>
-        </div>
-      </section>
-    </div>
-
-    <div class="grid gap-6 xl:grid-cols-[minmax(320px,0.78fr)_minmax(0,1.22fr)]">
-      <section class="space-y-6">
-        <div
-          :class="[
-            'rounded-2xl border p-6',
-            isDark ? 'border-white/10 bg-white/[0.045]' : 'border-black/10 bg-white shadow-sm',
-          ]"
-        >
-          <h2 :class="['text-xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">运行控制</h2>
-          <p :class="['mt-2 text-sm leading-6', isDark ? 'text-[#8893a3]' : 'text-gray-600']">按钮禁用规则严格对齐 checklist：ready 可启动，running 可暂停，paused/awaiting_human 可继续。</p>
-
-          <div class="mt-6 space-y-4">
-            <div :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']">
-              <div class="flex items-center justify-between gap-4">
-                <div>
-                  <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">当前状态</div>
-                  <div :class="['mt-2 text-base font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ statusLabel(projectStatus) }}</div>
+            <div v-if="currentChapter" class="maliang-current-chapter">
+              <div class="maliang-metric-box hero-metric">
+                <span>当前章号</span>
+                <strong>第{{ currentChapter.chapterNumber }}章</strong>
+              </div>
+              <div class="maliang-grid two-mini-col compact-top">
+                <div class="maliang-mini-box">
+                  <span>当前阶段</span>
+                  <strong>{{ chapterStatusLabel(currentChapter.status || activeChunk?.status) }}</strong>
                 </div>
-                <StatusBadge :status="statusLabel(projectStatus)" />
+                <div class="maliang-mini-box">
+                  <span>重写次数</span>
+                  <strong>{{ currentChapter.rewriteAttempt ?? 0 }}</strong>
+                </div>
+              </div>
+              <div class="maliang-note-box compact-top">
+                <span class="maliang-note-label">Rewrite Notes</span>
+                <div v-if="currentChapter.rewriteNotes?.length" class="maliang-tag-row compact-top">
+                  <span v-for="note in currentChapter.rewriteNotes" :key="note" class="maliang-tag">{{ note }}</span>
+                </div>
+                <p v-else class="maliang-soft-copy">当前没有 rewrite notes。</p>
+              </div>
+            </div>
+            <div v-else class="maliang-tip-box compact-top">当前暂无进行中的章节。可能项目尚未启动，或当前运行窗口还未分配 active chunk。</div>
+          </section>
+
+          <section class="maliang-panel score-panel">
+            <div class="maliang-section-title-row">
+              <div>
+                <p class="maliang-eyebrow">最近评分</p>
+                <h2>评分与运行摘要</h2>
               </div>
             </div>
 
-            <div class="grid gap-3 sm:grid-cols-3">
-              <button
-                type="button"
-                :disabled="!buttonState.canStart"
-                :class="[
-                  'focus-ring inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60',
-                  isDark ? 'bg-[#49dcb1] text-[#07100d] hover:bg-[#77f0cf]' : 'bg-emerald-600 text-white hover:bg-emerald-700',
-                ]"
-                @click="handleStart"
-              >
-                {{ studio.runnerBusy && buttonState.canStart ? '启动中...' : '开始运行' }}
-              </button>
-              <button
-                type="button"
-                :disabled="!buttonState.canPause"
-                :class="[
-                  'focus-ring inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60',
-                  isDark ? 'bg-[#f778ba] text-[#07100d] hover:bg-[#ff9ccc]' : 'bg-rose-600 text-white hover:bg-rose-700',
-                ]"
-                @click="handlePause"
-              >
-                {{ studio.runnerBusy && buttonState.canPause ? '暂停中...' : '暂停运行' }}
-              </button>
-              <button
-                type="button"
-                :disabled="!buttonState.canResume"
-                :class="[
-                  'focus-ring inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60',
-                  isDark ? 'bg-[#58a6ff] text-[#07100d] hover:bg-[#8fc5ff]' : 'bg-blue-600 text-white hover:bg-blue-700',
-                ]"
-                @click="handleResume"
-              >
-                {{ studio.runnerBusy && buttonState.canResume ? '恢复中...' : '继续运行' }}
-              </button>
+            <div class="maliang-summary-strip">
+              <div class="maliang-summary-card">
+                <span>进程状态</span>
+                <strong>{{ runnerAliveLabel }}</strong>
+              </div>
+              <div class="maliang-summary-card">
+                <span>PID</span>
+                <strong>{{ runnerState?.pid ?? '暂无' }}</strong>
+              </div>
+              <div class="maliang-summary-card wide">
+                <span>最新 Chunk Pack</span>
+                <strong>{{ runtime.latestChunkPack || '暂无' }}</strong>
+              </div>
             </div>
-          </div>
+
+            <div v-if="latestScore" class="maliang-score-wrap compact-top">
+              <div class="maliang-score-number small">{{ latestScore.score }}</div>
+              <div class="maliang-grid two-mini-col compact-top">
+                <div class="maliang-mini-box">
+                  <span>Decision</span>
+                  <strong>{{ decisionLabel(latestScore.decision) }}</strong>
+                </div>
+                <div class="maliang-mini-box">
+                  <span>Technical Gate</span>
+                  <strong>{{ latestScore.technicalGate || '暂无' }}</strong>
+                </div>
+              </div>
+            </div>
+            <div v-else class="maliang-tip-box compact-top">暂无最近评分，可能项目还未产出完成章节。</div>
+          </section>
         </div>
 
-        <div
-          :class="[
-            'rounded-2xl border p-6',
-            isDark ? 'border-white/10 bg-white/[0.045]' : 'border-black/10 bg-white shadow-sm',
-          ]"
-        >
-          <h2 :class="['text-xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">运行时指标</h2>
-          <div class="mt-6 grid gap-4 sm:grid-cols-2">
-            <article
-              v-for="card in runtimeCards"
-              :key="card.label"
-              :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']"
-            >
-              <div :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">{{ card.label }}</div>
-              <div :class="['mt-2 text-lg font-semibold break-all', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ card.value }}</div>
+
+        <div class="maliang-grid two-col balanced-grid compact-top">
+          <section class="maliang-panel">
+            <div class="maliang-section-title-row">
+              <div>
+                <p class="maliang-eyebrow">章节轨道</p>
+                <h2>最近 10 章推进</h2>
+              </div>
+            </div>
+            <div v-if="recentTimeline.length" class="maliang-timeline-grid roomy-grid">
+              <div
+                v-for="item in recentTimeline"
+                :key="`${item.chapterNumber}-${item.status}`"
+                class="maliang-timeline-card simple-tone"
+                :class="`tone-${timelineTone(item.status)}`"
+              >
+                <span>第{{ item.chapterNumber }}章</span>
+                <strong>{{ chapterStatusLabel(item.status) }}</strong>
+              </div>
+            </div>
+            <div v-else class="maliang-tip-box compact-top">暂无最近章节轨道数据。</div>
+          </section>
+
+          <section class="maliang-panel">
+            <div class="maliang-section-title-row">
+              <div>
+                <p class="maliang-eyebrow">运行时指标</p>
+                <h2>Runtime Metrics</h2>
+              </div>
+            </div>
+            <div class="maliang-runtime-grid roomy-grid">
+              <div v-for="card in runtimeCards" :key="card.label" class="maliang-mini-box">
+                <span>{{ card.label }}</span>
+                <strong>{{ card.value }}</strong>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section class="maliang-panel compact-top">
+          <div class="maliang-section-title-row">
+            <div>
+              <p class="maliang-eyebrow">最近事件流</p>
+              <h2>事件时间线</h2>
+            </div>
+          </div>
+          <div v-if="recentEvents.length" class="maliang-events-list">
+            <article v-for="(event, index) in recentEvents" :key="`${event.ts || event.message || 'event'}-${index}`" class="maliang-event-row">
+              <div class="maliang-event-meta">
+                <span class="maliang-event-level">{{ eventLevelLabel(event.level) }}</span>
+                <span class="maliang-event-time">{{ formatTime(event.ts) }}</span>
+              </div>
+              <p>{{ event.message || event.type || '后端事件' }}</p>
             </article>
           </div>
-        </div>
+          <div v-else class="maliang-tip-box compact-top">当前没有 recent events，可能后端尚未返回事件流。</div>
+        </section>
       </section>
 
-      <section class="space-y-6">
-        <div
-          :class="[
-            'rounded-2xl border p-6',
-            isDark ? 'border-white/10 bg-white/[0.045]' : 'border-black/10 bg-white shadow-sm',
-          ]"
-        >
-          <div class="flex items-center justify-between gap-4">
-            <div>
-              <h2 :class="['text-xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">章节推进轨道</h2>
-              <p :class="['mt-2 text-sm leading-6', isDark ? 'text-[#8893a3]' : 'text-gray-600']">展示最近 10 章状态，让用户知道当前推进是否顺畅。</p>
-            </div>
-          </div>
-
-          <div v-if="recentTimeline.length" class="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-            <div
-              v-for="item in recentTimeline"
-              :key="`${item.chapterNumber}-${item.status}`"
-              :class="['rounded-2xl border px-4 py-4', timelineStateClass(item.status)]"
-            >
-              <div class="text-xs opacity-80">第{{ item.chapterNumber }}章</div>
-              <div class="mt-2 text-sm font-semibold">{{ chapterStatusLabel(item.status) }}</div>
-            </div>
-          </div>
-          <div v-else :class="['mt-6 rounded-2xl border px-4 py-5 text-sm', isDark ? 'border-white/10 bg-[#0b1220]/70 text-[#aeb8c5]' : 'border-black/10 bg-[#f8f6ef] text-gray-600']">
-            暂无最近章节轨道数据。
-          </div>
-        </div>
-
-        <div
-          :class="[
-            'rounded-2xl border p-6',
-            isDark ? 'border-white/10 bg-white/[0.045]' : 'border-black/10 bg-white shadow-sm',
-          ]"
-        >
-          <h2 :class="['text-xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">正文预览</h2>
-          <div class="mt-6">
-            <LivePreview
-              :title="studio.previewTitle"
-              :content="studio.draftText"
-              :status="studio.previewStatus"
-              :loading="studio.loadingPreview"
-            />
-          </div>
-        </div>
-      </section>
-    </div>
-
-    <section
-      :class="[
-        'rounded-2xl border p-6',
-        isDark ? 'border-white/10 bg-white/[0.045]' : 'border-black/10 bg-white shadow-sm',
-      ]"
-    >
-      <h2 :class="['text-xl font-semibold', isDark ? 'text-white' : 'text-[#0d0d0d]']">最近事件流</h2>
-      <p :class="['mt-2 text-sm leading-6', isDark ? 'text-[#8893a3]' : 'text-gray-600']">默认展示最近 10~12 条事件，帮助判断是否卡在某个环节。</p>
-
-      <div v-if="recentEvents.length" class="mt-6 grid gap-3 xl:grid-cols-2">
-        <article
-          v-for="(event, index) in recentEvents"
-          :key="`${event.ts || event.message || 'event'}-${index}`"
-          :class="['rounded-2xl border px-4 py-4', isDark ? 'border-white/10 bg-[#0b1220]/70' : 'border-black/10 bg-[#f8f6ef]']"
-        >
-          <div class="flex items-center justify-between gap-4">
-            <span :class="['text-xs font-medium', isDark ? 'text-[#49dcb1]' : 'text-emerald-600']">{{ eventLevelLabel(event.level) }}</span>
-            <span :class="['text-xs', isDark ? 'text-[#8893a3]' : 'text-gray-500']">{{ formatTime(event.ts) }}</span>
-          </div>
-          <p :class="['mt-2 text-sm leading-6', isDark ? 'text-white' : 'text-[#0d0d0d]']">{{ event.message || event.type || '后端事件' }}</p>
-        </article>
-      </div>
-      <div v-else :class="['mt-6 rounded-2xl border px-4 py-5 text-sm', isDark ? 'border-white/10 bg-[#0b1220]/70 text-[#aeb8c5]' : 'border-black/10 bg-[#f8f6ef] text-gray-600']">
-        当前没有 recent events，可能后端尚未返回事件流。
-      </div>
-    </section>
+    </main>
   </div>
 </template>
+
+<style scoped>
+.maliang-shell {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  background:
+    radial-gradient(circle at top left, rgba(237, 204, 155, 0.2), transparent 28%),
+    linear-gradient(180deg, #f7efdf 0%, #f1e6d0 100%);
+}
+
+.maliang-sidebar {
+  min-height: 100vh;
+  border-right: 1px solid rgba(133, 99, 72, 0.12);
+  background: rgba(246, 237, 219, 0.76);
+  padding: 24px 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  backdrop-filter: blur(18px);
+}
+
+.maliang-project-card,
+.maliang-panel,
+.maliang-hero-card,
+.maliang-quick-card,
+.maliang-footer-bar,
+.maliang-outline-empty,
+.maliang-side-panel,
+.maliang-canvas {
+  border: 1px solid rgba(138, 104, 76, 0.12);
+  background: rgba(255, 251, 243, 0.9);
+  box-shadow: 0 10px 24px rgba(98, 70, 45, 0.05);
+}
+
+.maliang-project-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-radius: 22px;
+  padding: 15px;
+}
+
+.maliang-book-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(180deg, #d7ab67, #c28a45);
+  color: #fff9ef;
+  font-weight: 700;
+}
+
+.maliang-sidebar-caption,
+.maliang-eyebrow,
+.maliang-event-time,
+.maliang-quick-index,
+.maliang-note-label {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9a7c66;
+}
+
+.maliang-icon-button,
+.maliang-tab,
+.maliang-side-chip,
+.maliang-nav-button,
+.maliang-pill-button,
+.maliang-primary-action,
+.maliang-secondary-action,
+.maliang-rose-action,
+.maliang-blue-action {
+  transition: all 0.2s ease;
+}
+
+.maliang-icon-button,
+.maliang-pill-button,
+.maliang-nav-button,
+.maliang-side-chip,
+.maliang-secondary-action {
+  border: 1px solid rgba(138, 104, 76, 0.12);
+  background: rgba(255, 248, 234, 0.92);
+  color: #654734;
+}
+
+.maliang-icon-button {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+}
+
+.maliang-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.maliang-tab {
+  border: none;
+  border-radius: 14px;
+  padding: 10px 8px;
+  background: rgba(246, 235, 212, 0.92);
+  color: #8a6d59;
+  font-size: 14px;
+}
+
+.maliang-tab-active,
+.maliang-nav-button-active {
+  background: linear-gradient(180deg, #f0cf8a, #e3bc72);
+  color: #5b3d21;
+}
+
+.maliang-search-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(138, 104, 76, 0.1);
+  background: rgba(255, 248, 234, 0.7);
+}
+
+.maliang-search-box input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  outline: none;
+  color: #8c715f;
+}
+
+.maliang-sidebar-stats,
+.maliang-side-actions,
+.maliang-topbar-left,
+.maliang-topbar-right,
+.maliang-hero-actions,
+.maliang-tag-row,
+.maliang-footer-copy,
+.maliang-section-title-row,
+.maliang-event-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.maliang-sidebar-stats,
+.maliang-soft-copy,
+.maliang-event-row p {
+  color: #7e6251;
+}
+
+.maliang-side-chip,
+.maliang-nav-button,
+.maliang-pill-button,
+.maliang-secondary-action,
+.maliang-primary-action,
+.maliang-rose-action,
+.maliang-blue-action {
+  border-radius: 999px;
+  padding: 10px 16px;
+  font-size: 14px;
+}
+
+.maliang-primary-action {
+  border: none;
+  background: linear-gradient(180deg, #d89e55, #c18235);
+  color: #fffaf3;
+}
+
+.maliang-rose-action,
+.maliang-blue-action {
+  border: none;
+  color: #fffaf3;
+}
+
+.maliang-rose-action { background: linear-gradient(180deg, #d47d78, #bb5f5b); }
+.maliang-blue-action { background: linear-gradient(180deg, #7a9bd0, #577ab1); }
+.full { width: 100%; justify-content: center; }
+
+.maliang-primary-action:disabled,
+.maliang-secondary-action:disabled,
+.maliang-rose-action:disabled,
+.maliang-blue-action:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.maliang-outline-empty,
+.maliang-tip-box,
+.maliang-preview-body,
+.maliang-mini-box,
+.maliang-timeline-card,
+.maliang-summary-card,
+.maliang-note-box,
+.maliang-metric-box,
+.maliang-event-row {
+  border-radius: 20px;
+  padding: 16px;
+  border: 1px solid rgba(138, 104, 76, 0.1);
+  background: rgba(248, 241, 227, 0.7);
+}
+
+.maliang-outline-title,
+.maliang-panel-title,
+.maliang-side-panel-title,
+.maliang-section-title-row h2 {
+  font-size: 16px;
+  font-weight: 700;
+  color: #5d4332;
+}
+
+.maliang-outline-empty ul {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  color: #7e6251;
+  line-height: 1.65;
+}
+
+.maliang-side-footer {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid rgba(138, 104, 76, 0.1);
+}
+
+.maliang-side-panel.small-pad { padding: 16px; }
+
+.maliang-main {
+  min-width: 0;
+  padding: 18px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.maliang-topbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+  border-radius: 20px;
+  padding: 12px 16px;
+  background: rgba(252, 247, 236, 0.72);
+  border: 1px solid rgba(138, 104, 76, 0.1);
+}
+
+.maliang-topbar-right {
+  align-items: center;
+  color: #8c715f;
+  font-size: 14px;
+}
+
+.maliang-hero-card {
+  border-radius: 26px;
+  padding: 24px 26px;
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: flex-end;
+}
+
+.maliang-hero-card h1 {
+  margin: 6px 0 0;
+  font-size: clamp(28px, 3.8vw, 40px);
+  line-height: 1.08;
+  font-family: 'Lora', serif;
+  color: #563a29;
+}
+
+.maliang-hero-copy {
+  margin-top: 10px;
+  max-width: 760px;
+  color: #846957;
+  line-height: 1.75;
+}
+
+.compact-actions { align-items: center; }
+.slim-hero { padding-bottom: 22px; }
+
+.maliang-quick-grid,
+.maliang-grid.two-col,
+.maliang-grid.two-mini-col {
+  display: grid;
+  gap: 14px;
+}
+
+.maliang-quick-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.maliang-grid.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.maliang-grid.two-mini-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.compact-facts .compact-card { padding: 16px 18px; }
+.compact-card strong { display: block; margin-top: 10px; font-size: 20px; color: #573d2a; }
+
+.maliang-canvas {
+  border-radius: 28px;
+  padding: 18px;
+}
+
+.balanced-grid { align-items: start; }
+.current-panel,
+.score-panel,
+.spacious-panel { min-height: 100%; }
+
+.maliang-panel {
+  border-radius: 26px;
+  padding: 20px;
+}
+
+.maliang-section-title-row {
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.maliang-section-title-row h2 {
+  margin: 6px 0 0;
+  font-size: 22px;
+}
+
+.maliang-status-pill {
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: rgba(227, 196, 152, 0.34);
+  color: #6e4f39;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.maliang-current-chapter,
+.maliang-summary-strip,
+.maliang-score-wrap,
+.maliang-events-list,
+.maliang-progress-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.maliang-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.maliang-summary-card.wide { grid-column: span 1; }
+
+.maliang-summary-card span,
+.maliang-mini-box span,
+.maliang-metric-box span,
+.maliang-timeline-card span {
+  color: #8c715f;
+}
+
+.maliang-metric-box strong,
+.maliang-mini-box strong,
+.maliang-summary-card strong,
+.maliang-timeline-card strong {
+  display: block;
+  margin-top: 8px;
+  color: #563b29;
+  font-weight: 700;
+}
+
+.hero-metric strong { font-size: 30px; }
+.maliang-score-number.small { font-size: 54px; line-height: 1; font-weight: 700; color: #5a3e2a; }
+
+.maliang-preview-body.roomy {
+  margin-top: 16px;
+  min-height: 340px;
+  white-space: pre-wrap;
+  line-height: 1.95;
+  color: #5b3f2d;
+  overflow: auto;
+  padding: 24px;
+}
+
+.roomy-grid { gap: 12px; }
+.maliang-runtime-grid,
+.maliang-timeline-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.maliang-timeline-card.simple-tone { background: rgba(248, 241, 227, 0.74); }
+.maliang-timeline-card.tone-olive { background: rgba(226, 233, 205, 0.9); }
+.maliang-timeline-card.tone-amber { background: rgba(248, 231, 194, 0.92); }
+.maliang-timeline-card.tone-blue { background: rgba(214, 226, 243, 0.94); }
+.maliang-timeline-card.tone-rose { background: rgba(247, 220, 216, 0.92); }
+
+.maliang-event-row {
+  padding: 14px 16px;
+}
+
+.maliang-event-meta {
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.maliang-event-level {
+  font-size: 12px;
+  font-weight: 700;
+  color: #9b7548;
+}
+
+.compact-top { margin-top: 14px; }
+.maliang-note-box .maliang-soft-copy { margin-top: 10px; }
+
+.maliang-footer-bar {
+  border-radius: 22px;
+  padding: 14px 16px;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+  position: sticky;
+  bottom: 14px;
+}
+
+.maliang-footer-copy {
+  color: #8c715f;
+  font-size: 14px;
+}
+
+.maliang-error-banner {
+  border-radius: 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(179, 80, 77, 0.22);
+  background: rgba(255, 231, 227, 0.75);
+  color: #b3504d;
+}
+
+@media (max-width: 1280px) {
+  .maliang-shell,
+  .maliang-quick-grid,
+  .maliang-grid.two-col,
+  .maliang-summary-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .maliang-main,
+  .maliang-sidebar { padding: 16px; }
+
+  .maliang-topbar,
+  .maliang-hero-card,
+  .maliang-footer-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .maliang-runtime-grid,
+  .maliang-timeline-grid,
+  .maliang-grid.two-mini-col {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

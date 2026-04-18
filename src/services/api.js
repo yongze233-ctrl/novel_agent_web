@@ -1,4 +1,4 @@
-const DEFAULT_BASE_URL = 'http://127.0.0.1:8000/api/v1'
+const DEFAULT_BASE_URL = '/api/v1'
 
 export const API_BASE_URL = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL || DEFAULT_BASE_URL)
 
@@ -118,9 +118,19 @@ function normalizeSummary(summary) {
 function normalizeStyleSkill(item) {
   if (!item) return null
 
+  const id = pickFirst(item.id, item.skillId, item.skill_id, item.name, item.slug, item.key)
+  const label = pickFirst(item.label, item.title, item.displayName, item.display_name, item.name, id)
+  const description = pickFirst(item.description, item.summary, item.prompt, item.prompt_summary, '')
+  const status = pickFirst(item.status, item.state, item.availability, item.readiness)
+
   return {
     ...item,
-    genreBias: pickFirst(item.genreBias, item.genre_bias) || [],
+    id,
+    label,
+    description,
+    author: pickFirst(item.author, item.owner, item.created_by, item.createdBy, ''),
+    status,
+    genreBias: pickFirst(item.genreBias, item.genre_bias, item.tags, item.categories) || [],
   }
 }
 
@@ -316,10 +326,20 @@ export const api = {
     }
   },
   async getStyleSkills() {
-    const response = await request('/forge/style-skills')
+    const response = await request('/skills')
+    const items = Array.isArray(response)
+      ? response
+      : Array.isArray(response?.items)
+        ? response.items
+        : Array.isArray(response?.data)
+          ? response.data
+          : Array.isArray(response?.skills)
+            ? response.skills
+            : []
+
     return {
       ...response,
-      items: (response?.items || []).map(normalizeStyleSkill).filter(Boolean),
+      items: items.map(normalizeStyleSkill).filter((item) => item?.id),
     }
   },
   async createOutlineDraft(payload) {

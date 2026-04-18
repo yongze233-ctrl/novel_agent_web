@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useStudioStore } from '@/stores/studio'
@@ -7,12 +7,12 @@ import { useStudioStore } from '@/stores/studio'
 const router = useRouter()
 const route = useRoute()
 const studio = useStudioStore()
-const isDark = inject('theme-is-dark', true)
 
 const isSubmitting = ref(false)
 const showValidation = ref(false)
 const loadingSkills = ref(false)
 const currentStep = ref(1)
+const showOutlineModal = ref(false)
 
 const form = reactive({
   title: '',
@@ -30,9 +30,25 @@ const form = reactive({
 })
 
 const genres = ['都市灵异悬疑', '科幻悬疑', '都市奇幻', '青春成长', '古风权谋', '赛博冒险']
+const CUSTOM_GENRE_VALUE = '__custom__'
+const customGenre = ref('')
 const styleOptions = computed(() => studio.styleSkills)
 const selectedSkill = computed(() => styleOptions.value.find((item) => item.id === form.authorStyleSkill) || null)
 const latestCreateResult = computed(() => studio.savedForge)
+const genreSelectValue = computed({
+  get() {
+    return genres.includes(form.genre) ? form.genre : CUSTOM_GENRE_VALUE
+  },
+  set(value) {
+    if (value === CUSTOM_GENRE_VALUE) {
+      form.genre = customGenre.value.trim()
+      return
+    }
+
+    customGenre.value = ''
+    form.genre = value
+  },
+})
 
 const compiledIntro = computed(() =>
   [
@@ -46,7 +62,6 @@ const compiledIntro = computed(() =>
 
 const foundationErrors = computed(() => ({
   title: form.title.trim() ? '' : '请填写书名。',
-  projectRoot: form.projectRoot.trim() ? '' : '请填写项目根目录。',
   genre: form.genre ? '' : '请选择题材。',
   authorStyleSkill: loadingSkills.value
     ? ''
@@ -116,6 +131,11 @@ const nextDisabled = computed(() => {
   return !canSubmit.value || isSubmitting.value || studio.loadingForge
 })
 
+const stepProgressScale = computed(() => {
+  const totalSegments = Math.max(stepper.value.length - 1, 1)
+  return String(Math.max((currentStep.value - 1) / totalSegments, 0))
+})
+
 const estimatedTokens = computed(() => {
   const chapters = Number(form.targetChapters) || 0
   const chunk = Math.max(Number(form.chunkSize) || 1, 1)
@@ -132,6 +152,10 @@ const estimatedRuntime = computed(() => {
 })
 
 const markdownPreview = computed(() => renderMarkdown(form.outlineMarkdown))
+const visibleForgeError = computed(() => {
+  const message = (studio.forgeError || '').trim()
+  return message && message !== 'Failed to fetch' ? message : ''
+})
 
 onMounted(async () => {
   applyRouteDraft()
@@ -164,6 +188,10 @@ function applyRouteDraft() {
 function setDefaultStyleSkill() {
   if (!form.authorStyleSkill && styleOptions.value.length) {
     form.authorStyleSkill = styleOptions.value[0].id
+  }
+
+  if (!genres.includes(form.genre)) {
+    customGenre.value = form.genre
   }
 }
 
@@ -223,6 +251,18 @@ async function generateOutline() {
   })
 
   form.outlineMarkdown = draft?.outlineMarkdown || ''
+
+  if (form.outlineMarkdown.trim()) {
+    openOutlineModal()
+  }
+}
+
+function openOutlineModal() {
+  showOutlineModal.value = true
+}
+
+function closeOutlineModal() {
+  showOutlineModal.value = false
 }
 
 function goPrevious() {
@@ -301,7 +341,7 @@ function escapeHtml(text) {
 </script>
 
 <template>
-  <div class="maliang-shell min-h-screen text-[#4b3425]">
+  <div class="maliang-shell text-[#4b3425]">
     <aside class="maliang-sidebar">
       <div class="maliang-project-card">
         <div class="maliang-book-icon">书</div>
@@ -316,7 +356,6 @@ function escapeHtml(text) {
         <button type="button" class="maliang-tab">设定</button>
         <button type="button" class="maliang-tab">章纲</button>
         <button type="button" class="maliang-tab maliang-tab-active">目录</button>
-        <button type="button" class="maliang-tab">文档</button>
       </div>
 
       <div class="maliang-search-box">
@@ -330,11 +369,6 @@ function escapeHtml(text) {
         <span>{{ Number(form.targetChapters) || 0 }} 章</span>
       </div>
 
-      <div class="maliang-side-actions">
-        <button type="button" class="maliang-side-chip" @click="currentStep = 1">新建作品信息</button>
-        <button type="button" class="maliang-side-chip" @click="currentStep = 2">孵化目录草案</button>
-      </div>
-
       <div class="maliang-outline-empty">
         <div class="maliang-outline-title">写作启动清单</div>
         <ul>
@@ -344,14 +378,6 @@ function escapeHtml(text) {
           <li :class="stepper[3].complete ? 'done' : ''">创建小说并进入观测站</li>
         </ul>
       </div>
-
-      <div class="maliang-side-footer">
-        <div>
-          <div class="maliang-sidebar-caption">参考风格</div>
-          <div class="font-medium">暖纸感创作工作台</div>
-        </div>
-        <div class="text-xs text-[#8c715f]">深色模式：{{ isDark ? '开' : '关' }}</div>
-      </div>
     </aside>
 
     <main class="maliang-main">
@@ -359,75 +385,59 @@ function escapeHtml(text) {
         <div class="maliang-topbar-left">
           <button type="button" class="maliang-nav-button" @click="router.push('/studio')">返回</button>
           <button type="button" class="maliang-nav-button maliang-nav-button-active">写作</button>
-          <button type="button" class="maliang-nav-button" @click="currentStep = 1">小说架构</button>
-          <button type="button" class="maliang-nav-button" @click="currentStep = 2">文档</button>
-          <button type="button" class="maliang-nav-button" @click="currentStep = 3">规划</button>
+          <button type="button" class="maliang-nav-button" @click="router.push('/observation')">写作观测站</button>
         </div>
         <div class="maliang-topbar-right">
-          <span>{{ form.title ? '草稿已同步到表单' : '尚未保存' }}</span>
           <button type="button" class="maliang-pill-button" @click="currentStep = 2">AI 助手</button>
         </div>
       </header>
 
-      <section class="maliang-hero-card">
-        <div>
-          <p class="maliang-eyebrow">创建小说后的启动页</p>
-          <h1>{{ form.title || '开始搭建你的小说世界' }}</h1>
-          <p class="maliang-hero-copy">
-            参考马良写作编辑页的暖色工作台风格，把原先偏表单堆叠的界面改成“创作启动页”。你可以先写第一步，也可以按步骤推进到创建成功。
-          </p>
-        </div>
-        <div class="maliang-hero-actions">
-          <button type="button" class="maliang-primary-action" @click="currentStep = 1">开始立项</button>
-          <button type="button" class="maliang-secondary-action" @click="currentStep = 2">AI 帮我生成大纲</button>
+      <section class="maliang-steps-board">
+        <div
+          class="maliang-steps-line"
+          role="list"
+          aria-label="创建小说步骤"
+          :style="{ '--step-progress-scale': stepProgressScale }"
+        >
+          <button
+            v-for="step in stepper"
+            :key="step.id"
+            type="button"
+            class="maliang-step-item"
+            :class="{
+              active: currentStep === step.id,
+              done: step.complete,
+            }"
+            @click="currentStep = step.id"
+          >
+            <span class="maliang-step-head">
+              <span class="maliang-step-icon">{{ step.id }}</span>
+            </span>
+            <span class="maliang-step-body">
+              <strong>{{ step.name }}</strong>
+            </span>
+          </button>
         </div>
       </section>
 
-      <section class="maliang-quick-grid">
-        <button type="button" class="maliang-quick-card" @click="currentStep = 1">
-          <span class="maliang-quick-index">01</span>
-          <strong>设定作品基调</strong>
-          <p>填写标题、题材、项目目录与风格 Skill。</p>
-        </button>
-        <button type="button" class="maliang-quick-card" @click="currentStep = 2">
-          <span class="maliang-quick-index">02</span>
-          <strong>孵化目录与大纲</strong>
-          <p>根据故事简介生成卷章结构，并可手动编辑。</p>
-        </button>
-        <button type="button" class="maliang-quick-card" @click="currentStep = 3">
-          <span class="maliang-quick-index">03</span>
-          <strong>配置写作规模</strong>
-          <p>设置卷数、章节目标和 Chunk 大小。</p>
-        </button>
-        <button type="button" class="maliang-quick-card" @click="currentStep = 4">
-          <span class="maliang-quick-index">04</span>
-          <strong>创建并进入观测站</strong>
-          <p>确认摘要、查看预估时长，然后正式立项。</p>
-        </button>
-      </section>
-
-      <div v-if="studio.forgeError" class="maliang-error-banner">
-        {{ studio.forgeError }}
+      <div v-if="visibleForgeError" class="maliang-error-banner">
+        {{ visibleForgeError }}
       </div>
 
       <section class="maliang-workbench">
         <div class="maliang-workbench-main">
           <div class="maliang-section-header">
-            <div>
-              <p class="maliang-eyebrow">Step {{ currentStep }}</p>
-              <h2>{{ stepper[currentStep - 1].name }}</h2>
+            <div class="maliang-section-header-copy">
+              <div class="maliang-section-header-title-row">
+                <p class="maliang-eyebrow">Step {{ currentStep }}</p>
+                <h2>{{ stepper[currentStep - 1].name }}</h2>
+              </div>
               <p>{{ stepper[currentStep - 1].description }}</p>
             </div>
-            <div class="maliang-step-switcher">
-              <button
-                v-for="step in stepper"
-                :key="step.id"
-                type="button"
-                class="maliang-step-dot"
-                :class="{ active: currentStep === step.id, done: step.complete }"
-                @click="currentStep = step.id"
-              >
-                {{ step.id }}
+            <div class="maliang-section-header-actions">
+              <button type="button" class="maliang-secondary-action" :disabled="currentStep === 1" @click="goPrevious">上一步</button>
+              <button type="button" class="maliang-primary-action" :disabled="nextDisabled" @click="goNext">
+                {{ currentStep === 4 ? (isSubmitting ? '创建中...' : '创建项目并进入观测站') : nextButtonText }}
               </button>
             </div>
           </div>
@@ -439,34 +449,53 @@ function escapeHtml(text) {
                 <input v-model="form.title" class="maliang-input" placeholder="例如：阴阳眼·第七号档案" />
                 <p v-if="fieldError('title')" class="maliang-field-error">{{ fieldError('title') }}</p>
 
-                <div class="maliang-grid two-col compact-top">
-                  <div>
-                    <label class="maliang-label">系列名称</label>
-                    <input v-model="form.seriesName" class="maliang-input" placeholder="选填：系列名" />
-                  </div>
-                  <div>
-                    <label class="maliang-label">项目根目录</label>
-                    <input v-model="form.projectRoot" class="maliang-input" placeholder="例如：F:\my-vault\CN\新小说A" />
-                    <p v-if="fieldError('projectRoot')" class="maliang-field-error">{{ fieldError('projectRoot') }}</p>
-                  </div>
+                <div class="compact-top">
+                  <label class="maliang-label">系列名称</label>
+                  <input v-model="form.seriesName" class="maliang-input" placeholder="选填：系列名" />
                 </div>
 
                 <label class="maliang-label compact-top">题材</label>
-                <div class="maliang-genre-wrap">
-                  <button
-                    v-for="genre in genres"
-                    :key="genre"
-                    type="button"
-                    class="maliang-genre-chip"
-                    :class="{ active: form.genre === genre }"
-                    @click="form.genre = genre"
-                  >
-                    {{ genre }}
-                  </button>
+                <select v-model="genreSelectValue" class="maliang-input maliang-select">
+                  <option v-for="genre in genres" :key="genre" :value="genre">{{ genre }}</option>
+                  <option :value="CUSTOM_GENRE_VALUE">自定义</option>
+                </select>
+                <div v-if="genreSelectValue === CUSTOM_GENRE_VALUE" class="compact-top">
+                  <input
+                    v-model="customGenre"
+                    class="maliang-input"
+                    placeholder="请输入自定义题材"
+                    @input="form.genre = customGenre.trim()"
+                  />
                 </div>
                 <p v-if="fieldError('genre')" class="maliang-field-error">{{ fieldError('genre') }}</p>
 
-                <label class="maliang-label compact-top">故事简介</label>
+                <div class="compact-top">
+                  <div class="maliang-panel-title">作者风格 Skill</div>
+                  <p class="maliang-panel-desc">从下拉列表里选择一个风格 Skill，让生成结果更贴近你想要的写作气质。</p>
+                </div>
+                <div v-if="!loadingSkills && !styleOptions.length" class="maliang-warning-box compact-top">
+                  当前没有可用的风格 Skill。这通常表示后端 registry 里还没有 ready skill，而不是页面错误。
+                </div>
+                <select
+                  v-else
+                  v-model="form.authorStyleSkill"
+                  class="maliang-input maliang-select compact-top"
+                >
+                  <option value="" disabled>请选择作者风格 Skill</option>
+                  <option v-for="skill in styleOptions" :key="skill.id" :value="skill.id">
+                    {{ skill.label }}
+                  </option>
+                </select>
+                <p v-if="fieldError('authorStyleSkill')" class="maliang-field-error">{{ fieldError('authorStyleSkill') }}</p>
+
+                <div class="maliang-template-strip">
+                  <button type="button" class="maliang-template-button" @click="applyTemplate('urban')">套用都市灵异模板</button>
+                  <button type="button" class="maliang-template-button" @click="applyTemplate('sci-fi')">套用科幻悬疑模板</button>
+                </div>
+              </div>
+
+              <div class="maliang-panel accent-panel">
+                <label class="maliang-label">故事简介</label>
                 <textarea v-model="form.intro" class="maliang-textarea" rows="6" placeholder="用一段话说明故事核心冲突与主角处境" />
                 <p v-if="fieldError('intro')" class="maliang-field-error">{{ fieldError('intro') }}</p>
 
@@ -481,83 +510,38 @@ function escapeHtml(text) {
                   </div>
                 </div>
               </div>
-
-              <div class="maliang-panel accent-panel">
-                <div class="flex items-center justify-between gap-3">
-                  <div>
-                    <div class="maliang-panel-title">作者风格 Skill</div>
-                    <p class="maliang-panel-desc">用暖色卡片代替生硬下拉，更像编辑台里的风格抽屉。</p>
-                  </div>
-                  <span v-if="loadingSkills" class="maliang-meta">加载中...</span>
-                </div>
-
-                <div v-if="!loadingSkills && !styleOptions.length" class="maliang-warning-box">
-                  当前没有可用的风格 Skill。这通常表示后端 registry 里还没有 ready skill，而不是页面错误。
-                </div>
-
-                <div v-else class="maliang-skill-list">
-                  <button
-                    v-for="skill in styleOptions"
-                    :key="skill.id"
-                    type="button"
-                    class="maliang-skill-card"
-                    :class="{ selected: form.authorStyleSkill === skill.id }"
-                    @click="selectSkill(skill.id)"
-                  >
-                    <div class="flex items-start justify-between gap-3">
-                      <div>
-                        <div class="font-semibold text-[#5c4331]">{{ skill.label }}</div>
-                        <div class="mt-1 text-sm text-[#8c715f]">{{ skill.description || '适合当前项目的风格模板。' }}</div>
-                      </div>
-                      <span class="maliang-check">{{ form.authorStyleSkill === skill.id ? '✓' : '○' }}</span>
-                    </div>
-                    <div class="maliang-tag-row">
-                      <span v-for="tag in skillTags(skill)" :key="tag" class="maliang-tag">{{ tag }}</span>
-                    </div>
-                  </button>
-                </div>
-                <p v-if="fieldError('authorStyleSkill')" class="maliang-field-error">{{ fieldError('authorStyleSkill') }}</p>
-
-                <div class="maliang-template-strip">
-                  <button type="button" class="maliang-template-button" @click="applyTemplate('urban')">套用都市灵异模板</button>
-                  <button type="button" class="maliang-template-button" @click="applyTemplate('sci-fi')">套用科幻悬疑模板</button>
-                </div>
-              </div>
             </div>
           </template>
 
           <template v-else-if="currentStep === 2">
-            <div class="maliang-grid two-col">
+            <div class="maliang-grid two-col maliang-outline-workspace">
               <div class="maliang-panel">
-                <div class="flex items-center justify-between gap-3">
-                  <div>
-                    <div class="maliang-panel-title">创作输入池</div>
-                    <p class="maliang-panel-desc">故事简介是主输入，背景设定和角色小传会自动拼接成提交给后端的 intro。</p>
+                <div>
+                  <div class="maliang-panel-title">创作输入池</div>
+                  <div class="maliang-tip-box compact-top">
+                    提示：如果你想让生成结果更像参考站里的“先搭目录再进入编辑器”，就先把背景规则、人物目标和主线矛盾写得更具体。
                   </div>
+                </div>
+
+                <textarea :value="compiledIntro" class="maliang-textarea preview compact-top" rows="12" readonly />
+
+                <div class="flex justify-end compact-top">
                   <button type="button" class="maliang-primary-action small" @click="generateOutline">
                     {{ studio.loadingForge ? '生成中...' : 'AI 生成大纲' }}
                   </button>
                 </div>
-
-                <label class="maliang-label compact-top">提交给后端的 intro 预览</label>
-                <textarea :value="compiledIntro" class="maliang-textarea preview" rows="12" readonly />
-
-                <div class="maliang-tip-box compact-top">
-                  提示：如果你想让生成结果更像参考站里的“先搭目录再进入编辑器”，就先把背景规则、人物目标和主线矛盾写得更具体。
-                </div>
               </div>
 
-              <div class="maliang-panel accent-panel">
-                <div class="maliang-panel-title">大纲编辑器</div>
-                <p class="maliang-panel-desc">左写 Markdown，右看渲染效果，让“创建小说后”的启动页更接近真正的写作工作台。</p>
-                <textarea
-                  v-model="form.outlineMarkdown"
-                  class="maliang-textarea editor"
-                  rows="14"
-                  placeholder="# 第1卷\n- 第1章：开场\n- 第2章：冲突升级"
-                />
-                <p v-if="fieldError('outlineMarkdown')" class="maliang-field-error">{{ fieldError('outlineMarkdown') }}</p>
+              <div class="maliang-panel maliang-outline-preview-panel">
+                <div class="maliang-panel-title">渲染预览</div>
                 <div class="maliang-preview-card compact-top" v-html="markdownPreview"></div>
+
+                <div class="maliang-outline-entry compact-top">
+                  <button type="button" class="maliang-secondary-action" @click="openOutlineModal">
+                    修改大纲
+                  </button>
+                  <p v-if="fieldError('outlineMarkdown')" class="maliang-field-error">{{ fieldError('outlineMarkdown') }}</p>
+                </div>
               </div>
             </div>
           </template>
@@ -581,36 +565,25 @@ function escapeHtml(text) {
               </div>
             </div>
 
-            <div class="maliang-grid two-col compact-top">
-              <div class="maliang-panel">
-                <div class="maliang-panel-title">写作规模预估</div>
-                <div class="maliang-estimate-grid">
-                  <div>
-                    <span>预计 Token</span>
-                    <strong>{{ estimatedTokens.toLocaleString('zh-CN') }}</strong>
-                  </div>
-                  <div>
-                    <span>预计运行时长</span>
-                    <strong>{{ estimatedRuntime }}</strong>
-                  </div>
-                  <div>
-                    <span>目录层级</span>
-                    <strong>{{ form.targetVolumes || 0 }} 卷 / {{ form.targetChapters || 0 }} 章</strong>
-                  </div>
-                  <div>
-                    <span>当前风格</span>
-                    <strong>{{ selectedSkill?.label || '未选择' }}</strong>
-                  </div>
+            <div class="maliang-panel compact-top">
+              <div class="maliang-panel-title">写作规模预估</div>
+              <div class="maliang-estimate-grid">
+                <div>
+                  <span>预计 Token</span>
+                  <strong>{{ estimatedTokens.toLocaleString('zh-CN') }}</strong>
                 </div>
-              </div>
-
-              <div class="maliang-panel accent-panel">
-                <div class="maliang-panel-title">改版后的交互重点</div>
-                <ul class="maliang-bullet-list">
-                  <li>把“创建小说”后的第一页改成创作启动台，而不是冷冰冰的长表单。</li>
-                  <li>维持四步流程，但视觉上更接近参考站的暖色编辑器和侧栏结构。</li>
-                  <li>保留项目创建闭环，不影响后端已有的 create / outline API。</li>
-                </ul>
+                <div>
+                  <span>预计运行时长</span>
+                  <strong>{{ estimatedRuntime }}</strong>
+                </div>
+                <div>
+                  <span>目录层级</span>
+                  <strong>{{ form.targetVolumes || 0 }} 卷 / {{ form.targetChapters || 0 }} 章</strong>
+                </div>
+                <div>
+                  <span>当前风格</span>
+                  <strong>{{ selectedSkill?.label || '未选择' }}</strong>
+                </div>
               </div>
             </div>
           </template>
@@ -639,60 +612,33 @@ function escapeHtml(text) {
                   <p>目录：{{ latestCreateResult.saved.projectRoot }}</p>
                   <p>初始化状态：{{ latestCreateResult.initialized?.status || 'ready' }}</p>
                 </div>
-                <div v-else class="maliang-tip-box">
-                  点击底部主按钮后会调用创建接口，并自动跳转到写作观测站。
-                </div>
                 <label class="maliang-label compact-top">最终提交的大纲</label>
                 <textarea :value="form.outlineMarkdown" class="maliang-textarea preview" rows="10" readonly />
               </div>
             </div>
           </template>
         </div>
-
-        <aside class="maliang-workbench-side">
-          <div class="maliang-side-panel">
-            <div class="maliang-side-panel-title">作品概览</div>
-            <div class="maliang-side-kv"><span>标题</span><strong>{{ form.title || '未命名新书' }}</strong></div>
-            <div class="maliang-side-kv"><span>题材</span><strong>{{ form.genre }}</strong></div>
-            <div class="maliang-side-kv"><span>风格</span><strong>{{ selectedSkill?.label || '待选择' }}</strong></div>
-            <div class="maliang-side-kv"><span>大纲状态</span><strong>{{ form.outlineMarkdown ? '已准备' : '未生成' }}</strong></div>
-          </div>
-
-          <div class="maliang-side-panel">
-            <div class="maliang-side-panel-title">创建建议</div>
-            <ul class="maliang-bullet-list small">
-              <li>先把冲突说清，再点 AI 生成大纲。</li>
-              <li>先写 3~5 个关键章节标题，生成结果会更稳。</li>
-              <li>如果只想快速体验，可用模板直接推进到 Step 4。</li>
-            </ul>
-          </div>
-
-          <div class="maliang-side-panel warm">
-            <div class="maliang-side-panel-title">当前节奏</div>
-            <div class="maliang-progress-stack">
-              <div v-for="step in stepper" :key="step.id" class="maliang-progress-row">
-                <span>{{ step.name }}</span>
-                <span>{{ step.complete ? '已就绪' : currentStep === step.id ? '进行中' : '待完成' }}</span>
-              </div>
-            </div>
-          </div>
-        </aside>
       </section>
-
-      <footer class="maliang-footer-bar">
-        <div class="maliang-footer-copy">
-          <span>总字数：0</span>
-          <span>·</span>
-          <span>{{ form.outlineMarkdown ? '已准备启动' : '请先完成当前步骤' }}</span>
-        </div>
-        <div class="flex items-center gap-3">
-          <button type="button" class="maliang-secondary-action" :disabled="currentStep === 1" @click="goPrevious">上一步</button>
-          <button type="button" class="maliang-primary-action" :disabled="nextDisabled" @click="goNext">
-            {{ currentStep === 4 ? (isSubmitting ? '创建中...' : '创建项目并进入观测站') : nextButtonText }}
-          </button>
-        </div>
-      </footer>
     </main>
+
+    <Teleport to="body">
+      <div v-if="showOutlineModal" class="maliang-modal-overlay" @click.self="closeOutlineModal">
+        <div class="maliang-modal-panel" role="dialog" aria-modal="true" aria-label="大纲编辑器">
+          <div class="maliang-modal-header">
+            <div class="maliang-panel-title">大纲编辑器</div>
+            <button type="button" class="maliang-icon-button" @click="closeOutlineModal">✕</button>
+          </div>
+
+          <textarea
+            v-model="form.outlineMarkdown"
+            class="maliang-textarea editor maliang-modal-editor compact-top"
+            rows="16"
+            placeholder="# 第1卷\n- 第1章：开场\n- 第2章：冲突升级"
+          />
+          <p v-if="fieldError('outlineMarkdown')" class="maliang-field-error">{{ fieldError('outlineMarkdown') }}</p>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -706,7 +652,7 @@ function escapeHtml(text) {
 }
 
 .maliang-sidebar {
-  min-height: 100vh;
+  min-height: 100%;
   border-right: 1px solid rgba(133, 99, 72, 0.16);
   background: rgba(245, 235, 214, 0.78);
   padding: 26px 20px 22px;
@@ -788,16 +734,18 @@ function escapeHtml(text) {
 }
 
 .maliang-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 2px 0;
 }
 
 .maliang-tab {
   border: none;
-  border-radius: 14px;
-  padding: 10px 8px;
-  background: rgba(246, 235, 212, 0.92);
+  border-radius: 999px;
+  padding: 8px 18px;
+  background: transparent;
   color: #8a6d59;
   font-size: 14px;
 }
@@ -913,7 +861,7 @@ function escapeHtml(text) {
 
 .maliang-main {
   min-width: 0;
-  padding: 20px 24px 24px;
+  padding: 20px 24px 32px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -969,39 +917,130 @@ function escapeHtml(text) {
   gap: 16px;
 }
 
-.maliang-quick-grid {
+.maliang-steps-board {
+  border: 1px solid rgba(138, 104, 76, 0.12);
+  background: rgba(248, 243, 236, 0.88);
+  box-shadow: 0 8px 24px rgba(98, 70, 45, 0.04);
+  border-radius: 26px;
+  padding: 16px 18px;
+}
+
+.maliang-steps-line {
+  position: relative;
+  display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  padding: 0 16px;
 }
 
-.maliang-quick-card {
-  border-radius: 24px;
-  padding: 18px;
-  text-align: left;
+.maliang-steps-line::before {
+  content: '';
+  position: absolute;
+  top: 16px;
+  left: 32px;
+  right: 32px;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(215, 192, 163, 0.72);
+  transform: translateY(-50%);
+  z-index: 0;
 }
 
-.maliang-quick-card strong {
-  display: block;
-  margin-top: 12px;
-  font-size: 18px;
-  color: #573d2a;
+.maliang-steps-line::after {
+  content: '';
+  position: absolute;
+  top: 16px;
+  left: 32px;
+  right: 32px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(216, 158, 85, 0.86), rgba(227, 188, 114, 0.72));
+  transform: translateY(-50%) scaleX(var(--step-progress-scale, 0));
+  transform-origin: left center;
+  transition: transform 0.24s ease, background 0.24s ease;
+  z-index: 0;
 }
 
-.maliang-quick-card p,
-.maliang-quick-index,
-.maliang-summary-list dt,
-.maliang-progress-row,
-.maliang-side-kv span {
-  color: #8c715f;
+.maliang-step-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: center;
+  color: inherit;
 }
 
-.maliang-quick-card p {
-  margin-top: 8px;
-  line-height: 1.65;
+.maliang-step-head {
+  position: relative;
+  display: flex;
+  width: 100%;
+  justify-content: center;
+  align-items: center;
+  overflow: visible;
+}
+
+.maliang-step-icon {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid rgba(176, 139, 103, 0.28);
+  background: rgba(255, 249, 239, 0.96);
+  color: #8b5a2b;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 0 0 6px rgba(248, 243, 236, 0.95);
+}
+
+.maliang-step-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  width: max-content;
+  max-width: 100%;
+}
+
+.maliang-step-body strong {
+  font-size: 16px;
+  color: rgba(87, 61, 42, 0.82);
+  font-weight: 700;
+  transition: color 0.2s ease;
+}
+
+.maliang-step-item.done .maliang-step-icon {
+  background: rgba(222, 237, 206, 0.96);
+  border-color: rgba(111, 150, 81, 0.35);
+  color: #55753b;
+}
+
+
+.maliang-step-item.active .maliang-step-icon {
+  background: linear-gradient(180deg, #d89e55, #c18235);
+  border-color: rgba(193, 130, 53, 0.85);
+  color: #fffaf3;
+  box-shadow: 0 0 0 6px rgba(248, 243, 236, 0.95), 0 4px 12px rgba(193, 130, 53, 0.22);
+}
+
+.maliang-step-item.active .maliang-step-body strong,
+.maliang-step-item.done .maliang-step-body strong {
+  color: #4f3422;
 }
 
 .maliang-workbench {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   border-radius: 30px;
   padding: 20px;
@@ -1021,8 +1060,42 @@ function escapeHtml(text) {
   align-items: flex-start;
 }
 
+.maliang-section-header-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  max-width: 760px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.maliang-section-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: max-content;
+}
+
+.maliang-section-header-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.maliang-section-header-title-row .maliang-eyebrow {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 .maliang-section-header h2 {
-  margin: 6px 0 0;
+  margin: 0;
   font-size: 28px;
   color: #573c2a;
 }
@@ -1047,6 +1120,12 @@ function escapeHtml(text) {
 
 .maliang-grid.two-col {
   grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.9fr);
+  align-items: stretch;
+}
+
+.maliang-grid.two-col > .maliang-panel,
+.maliang-grid.two-col > .maliang-stat-panel {
+  height: 100%;
 }
 
 .maliang-grid.three-col {
@@ -1058,6 +1137,34 @@ function escapeHtml(text) {
 .maliang-side-panel {
   border-radius: 28px;
   padding: 20px;
+}
+
+.maliang-outline-workspace {
+  align-items: stretch;
+}
+
+.maliang-outline-preview-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.maliang-outline-preview-panel .maliang-preview-card {
+  flex: 0 0 auto;
+  min-height: 320px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.maliang-outline-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.maliang-outline-entry .maliang-secondary-action {
+  min-width: 180px;
 }
 
 .accent-panel,
@@ -1087,6 +1194,13 @@ function escapeHtml(text) {
   outline: none;
   padding: 14px 16px;
   font-size: 15px;
+}
+
+.maliang-select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  cursor: pointer;
 }
 
 .maliang-input:focus,
@@ -1220,8 +1334,11 @@ function escapeHtml(text) {
   justify-content: space-between;
   gap: 16px;
   align-items: center;
-  position: sticky;
-  bottom: 16px;
+  position: fixed !important;
+  left: 344px;
+  right: 24px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 60;
 }
 
 .maliang-footer-copy {
@@ -1229,6 +1346,40 @@ function escapeHtml(text) {
   gap: 10px;
   color: #8c715f;
   font-size: 14px;
+}
+
+.maliang-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(58, 40, 27, 0.34);
+  backdrop-filter: blur(6px);
+}
+
+.maliang-modal-panel {
+  width: min(1120px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  border-radius: 30px;
+  padding: 24px;
+  border: 1px solid rgba(138, 104, 76, 0.16);
+  background: rgba(255, 250, 239, 0.98);
+  box-shadow: 0 24px 60px rgba(56, 38, 25, 0.22);
+}
+
+.maliang-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.maliang-modal-editor {
+  min-height: 360px;
 }
 
 :deep(.markdown-preview h1) {
@@ -1288,16 +1439,21 @@ function escapeHtml(text) {
 
   .maliang-topbar,
   .maliang-hero-card,
-  .maliang-footer-bar,
   .maliang-section-header {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .maliang-footer-bar {
+    left: 16px;
+    right: 16px;
+    bottom: 12px;
   }
 }
 
 @media (max-width: 768px) {
   .maliang-main {
-    padding: 16px;
+    padding: 16px 16px 128px;
   }
 
   .maliang-sidebar {
@@ -1308,7 +1464,21 @@ function escapeHtml(text) {
     grid-template-columns: 1fr;
   }
 
+  .maliang-footer-bar,
   .maliang-footer-copy {
+    flex-wrap: wrap;
+  }
+
+  .maliang-modal-overlay {
+    padding: 12px;
+  }
+
+  .maliang-modal-panel {
+    max-height: calc(100vh - 24px);
+    padding: 18px;
+  }
+
+  .maliang-modal-header {
     flex-wrap: wrap;
   }
 }
