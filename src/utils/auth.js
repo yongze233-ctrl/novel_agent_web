@@ -1,4 +1,4 @@
-const AUTH_STORAGE_KEY = 'novel-agent-authenticated'
+const AUTH_STORAGE_KEY = 'novel-agent-auth-session'
 
 function canUseStorage() {
   return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
@@ -6,12 +6,34 @@ function canUseStorage() {
 
 export function isAuthenticated() {
   if (!canUseStorage()) return false
-  return window.localStorage.getItem(AUTH_STORAGE_KEY) === 'true'
+  const raw = window.localStorage.getItem(AUTH_STORAGE_KEY)
+  if (!raw) return false
+  try {
+    const session = JSON.parse(raw)
+    return !!session?.token
+  } catch {
+    return raw === 'true'
+  }
 }
 
-export function persistAuthSession() {
+export function getAuthSession() {
+  if (!canUseStorage()) return null
+  const raw = window.localStorage.getItem(AUTH_STORAGE_KEY)
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return raw === 'true' ? { token: '', tokenType: 'bearer' } : null
+  }
+}
+
+export function getAuthToken() {
+  return getAuthSession()?.token || ''
+}
+
+export function persistAuthSession(session = {}) {
   if (!canUseStorage()) return
-  window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
+  window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session))
 }
 
 export function clearAuthSession() {

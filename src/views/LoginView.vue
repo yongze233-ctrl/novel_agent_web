@@ -2,6 +2,7 @@
 import { computed, inject, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { api } from '@/services/api'
 import { persistAuthSession, resolveAuthRedirect } from '@/utils/auth'
 
 const router = useRouter()
@@ -32,6 +33,7 @@ const registerForm = ref({
 const loginErrors = ref({})
 const phoneErrors = ref({})
 const registerErrors = ref({})
+const authError = ref('')
 const isSubmitting = ref(false)
 const redirectTarget = computed(() => resolveAuthRedirect(route.query.redirect))
 
@@ -53,6 +55,7 @@ function clearErrors() {
   loginErrors.value = {}
   phoneErrors.value = {}
   registerErrors.value = {}
+  authError.value = ''
 }
 
 function resetForms() {
@@ -100,14 +103,9 @@ function switchMode(mode) {
   loginStep.value = 'choice'
 }
 
-async function simulateSubmit() {
-  isSubmitting.value = true
-  await new Promise((resolve) => setTimeout(resolve, 1000))
-  isSubmitting.value = false
-}
-
 async function handleLogin() {
   loginErrors.value = {}
+  authError.value = ''
 
   if (!loginForm.value.email) {
     loginErrors.value.email = '请输入邮箱地址'
@@ -123,13 +121,26 @@ async function handleLogin() {
     return
   }
 
-  await simulateSubmit()
-  persistAuthSession()
-  await router.push(redirectTarget.value)
+  isSubmitting.value = true
+  try {
+    const response = await api.login(loginForm.value)
+    persistAuthSession({
+      token: response?.token || '',
+      tokenType: response?.token_type || 'bearer',
+      expiresAt: response?.expires_at || '',
+      user: response?.user || null,
+    })
+    await router.push(redirectTarget.value)
+  } catch (error) {
+    authError.value = error?.message || '登录失败，请稍后重试'
+  } finally {
+    isSubmitting.value = false
+  }
 }
 
 async function handlePhoneLogin() {
   phoneErrors.value = {}
+  authError.value = ''
 
   if (!phoneForm.value.phone) {
     phoneErrors.value.phone = '请输入手机号'
@@ -147,13 +158,12 @@ async function handlePhoneLogin() {
     return
   }
 
-  await simulateSubmit()
-  persistAuthSession()
-  await router.push(redirectTarget.value)
+  authError.value = '当前版本暂不支持手机号登录，请先使用邮箱注册/登录。'
 }
 
 async function handleRegister() {
   registerErrors.value = {}
+  authError.value = ''
 
   if (!registerForm.value.email) {
     registerErrors.value.email = '请输入邮箱地址'
@@ -181,17 +191,25 @@ async function handleRegister() {
     return
   }
 
-  await simulateSubmit()
-  activeMode.value = 'login'
-  loginMethod.value = 'email'
-  loginStep.value = 'form'
-  loginForm.value.email = registerForm.value.email
-  loginForm.value.password = registerForm.value.password
-  phoneForm.value = {
-    phone: '',
-    code: '',
+  isSubmitting.value = true
+  try {
+    const response = await api.register({
+      email: registerForm.value.email,
+      password: registerForm.value.password,
+      displayName: registerForm.value.email.split('@')[0] || '新用户',
+    })
+    persistAuthSession({
+      token: response?.token || '',
+      tokenType: response?.token_type || 'bearer',
+      expiresAt: response?.expires_at || '',
+      user: response?.user || null,
+    })
+    await router.push(redirectTarget.value)
+  } catch (error) {
+    authError.value = error?.message || '注册失败，请稍后重试'
+  } finally {
+    isSubmitting.value = false
   }
-  clearErrors()
 }
 
 function getInputClasses(hasError = false) {
@@ -266,6 +284,14 @@ onMounted(() => {
           </div>
 
           <div class="mt-6 w-full space-y-4">
+            <div
+              v-if="authError"
+              class="rounded-lg border px-4 py-3 text-sm"
+              :class="isDark ? 'border-rose-500/30 bg-rose-500/10 text-rose-200' : 'border-rose-200 bg-rose-50 text-rose-700'"
+            >
+              {{ authError }}
+            </div>
+
             <template v-if="activeMode === 'login' && loginStep === 'choice'">
               <button type="button" :class="getPrimaryButtonClasses()" @click="openLoginMethod('email')">
                 继续使用邮箱

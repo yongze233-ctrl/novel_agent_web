@@ -2,6 +2,7 @@
 import { ref, onMounted, provide, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import AppSidebar from '@/components/AppSidebar.vue'
+import ApiConfigPanel from '@/components/ApiConfigPanel.vue'
 import TopNavigation from '@/components/TopNavigation.vue'
 
 const route = useRoute()
@@ -71,5 +72,7 @@ function toggleTheme() {
         </main>
       </template>
     </template>
+
+    <ApiConfigPanel />
   </div>
 </template>

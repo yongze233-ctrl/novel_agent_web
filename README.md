@@ -43,14 +43,14 @@ http://localhost:5173/
 /api/v1
 ```
 
-如果后端单独运行在其他端口，可以复制 `.env.example` 为 `.env.local`，配置 Vite 开发代理：
+如果你希望在启动时预设接口地址，可以复制 `.env.example` 为 `.env.local`，再按需填写：
 
 ```bash
-VITE_API_BASE_URL=/api/v1
-VITE_API_PROXY_TARGET=http://127.0.0.1:8000
+# VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1
+# VITE_API_PROXY_TARGET=http://127.0.0.1:8000
 ```
 
-这样浏览器仍然请求 `/api/v1/...`，由 Vite 转发到后端服务。接口契约见 `frontend-api-v1.md`。
+这些变量现在默认不会预填。你也可以直接在页面右下角打开“API 设置”，运行时修改基地址和单个接口模板。只有显式填写 `VITE_API_PROXY_TARGET` 时，Vite 才会启用 `/api` 代理。接口契约见 `frontend-api-v1.md`。
 
 ## 可用脚本
 

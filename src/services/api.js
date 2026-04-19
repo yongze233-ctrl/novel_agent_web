@@ -1,36 +1,36 @@
-const DEFAULT_BASE_URL = '/api/v1'
+import { getApiConfig, resolveEndpointPath, resolveEndpointUrl } from '@/services/apiConfig'
+import { clearAuthSession, getAuthToken, persistAuthSession } from '@/utils/auth'
 
-export const API_BASE_URL = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL || DEFAULT_BASE_URL)
-
-function normalizeBaseUrl(value) {
-  const baseUrl = String(value || DEFAULT_BASE_URL).trim()
-  return baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl
+export function getApiBaseUrl() {
+  return getApiConfig().baseUrl
 }
 
-function buildUrl(path, query) {
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`
-  const url = `${API_BASE_URL}${normalizedPath}`
+function buildUrl(endpointKey, { params, query } = {}) {
+  const config = getApiConfig()
+  const url = resolveEndpointUrl(endpointKey, params, config)
 
   if (!query) return url
 
-  const params = new URLSearchParams()
+  const search = new URLSearchParams()
   Object.entries(query).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') {
-      params.set(key, value)
+      search.set(key, String(value))
     }
   })
 
-  const queryString = params.toString()
+  const queryString = search.toString()
   return queryString ? `${url}?${queryString}` : url
 }
 
-async function request(path, options = {}) {
-  const { body, headers, query, ...fetchOptions } = options
-  const response = await fetch(buildUrl(path, query), {
+async function request(endpointKey, options = {}) {
+  const { body, headers, query, params, ...fetchOptions } = options
+  const token = getAuthToken()
+  const response = await fetch(buildUrl(endpointKey, { params, query }), {
     ...fetchOptions,
     headers: {
       Accept: 'application/json',
       ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -41,10 +41,12 @@ async function request(path, options = {}) {
 
   if (!response.ok) {
     const apiError = payload?.error
-    const error = new Error(apiError?.message || response.statusText || '请求失败')
+    const error = new Error(apiError?.message || payload?.detail || response.statusText || 'Request failed')
     error.code = apiError?.code
-    error.details = apiError?.details
+    error.details = apiError?.details || payload?.detail
     error.status = response.status
+    error.endpointKey = endpointKey
+    error.endpointPath = resolveEndpointPath(endpointKey, params, getApiConfig())
     throw error
   }
 
@@ -57,10 +59,6 @@ function parseJson(text) {
   } catch {
     return text
   }
-}
-
-function projectPath(projectId, suffix = '') {
-  return `/projects/${encodeURIComponent(projectId)}${suffix}`
 }
 
 function pickFirst(...values) {
@@ -82,6 +80,20 @@ function pickNumber(...values) {
     }
   }
   return undefined
+}
+
+function sanitizeProjectSegment(value) {
+  return String(value || '')
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/\.+$/g, '')
+}
+
+function buildDefaultProjectRoot(payload = {}) {
+  const title = pickFirst(payload.title, payload.projectName, payload.project_name, '')
+  const segment = sanitizeProjectSegment(title)
+  return segment ? `AI小说测试/${segment}` : 'AI小说测试/未命名项目'
 }
 
 function normalizeProject(project) {
@@ -266,21 +278,20 @@ function normalizeCreateProjectResponse(payload) {
       }
     : null
 
-  const styleBinding = pickFirst(payload.styleBinding, payload.style_binding)
-
   return {
     ...payload,
     saved,
-    styleBinding,
+    styleBinding: pickFirst(payload.styleBinding, payload.style_binding),
   }
 }
 
 function buildForgePayload(payload = {}) {
   const targetChapters = Number(pickFirst(payload.targetChapters, payload.target_chapters, 500)) || 500
   const targetVolumes = Number(pickFirst(payload.targetVolumes, payload.target_volumes, 10)) || 10
+  const projectRoot = pickFirst(payload.projectRoot, payload.project_root, '') || buildDefaultProjectRoot(payload)
 
   return {
-    project_root: pickFirst(payload.projectRoot, payload.project_root, ''),
+    project_root: projectRoot,
     title: pickFirst(payload.title, ''),
     genre: pickFirst(payload.genre, ''),
     author_style_skill: pickFirst(payload.authorStyleSkill, payload.author_style_skill, ''),
@@ -311,22 +322,73 @@ function buildRunnerPayload(payload = {}) {
 }
 
 export const api = {
+  async login(payload) {
+    const response = await request('authLogin', {
+      method: 'POST',
+      body: {
+        email: pickFirst(payload.email, ''),
+        password: pickFirst(payload.password, ''),
+      },
+    })
+
+    if (response?.token) {
+      persistAuthSession({
+        token: response.token,
+        tokenType: response.token_type || 'bearer',
+        expiresAt: response.expires_at || '',
+        user: response.user || null,
+      })
+    }
+
+    return response
+  },
+  async register(payload) {
+    const response = await request('authRegister', {
+      method: 'POST',
+      body: {
+        email: pickFirst(payload.email, ''),
+        password: pickFirst(payload.password, ''),
+        display_name: pickFirst(payload.displayName, payload.display_name, payload.email, ''),
+      },
+    })
+
+    if (response?.token) {
+      persistAuthSession({
+        token: response.token,
+        tokenType: response.token_type || 'bearer',
+        expiresAt: response.expires_at || '',
+        user: response.user || null,
+      })
+    }
+
+    return response
+  },
+  async me() {
+    return request('authMe')
+  },
+  async logout() {
+    try {
+      await request('authLogout', { method: 'POST' })
+    } finally {
+      clearAuthSession()
+    }
+  },
   async getCurrentProject() {
-    const response = await request('/projects/current')
+    const response = await request('currentProject')
     return {
       ...response,
       project: normalizeProject(response?.project),
     }
   },
   async getHomeDashboard() {
-    const response = await request('/dashboard/home')
+    const response = await request('homeDashboard')
     return {
       ...response,
       summary: normalizeSummary(response?.summary),
     }
   },
   async getStyleSkills() {
-    const response = await request('/skills')
+    const response = await request('styleSkills')
     const items = Array.isArray(response)
       ? response
       : Array.isArray(response?.items)
@@ -343,7 +405,7 @@ export const api = {
     }
   },
   async createOutlineDraft(payload) {
-    const response = await request('/forge/outline-draft', {
+    const response = await request('outlineDraft', {
       method: 'POST',
       body: buildForgePayload(payload),
     })
@@ -354,7 +416,7 @@ export const api = {
     }
   },
   async saveForge(payload) {
-    return request('/forge/save', {
+    return request('forgeSave', {
       method: 'POST',
       body: {
         ...buildForgePayload(payload),
@@ -363,7 +425,7 @@ export const api = {
     })
   },
   async initProject(payload) {
-    return request('/projects/init', {
+    return request('initProject', {
       method: 'POST',
       body: {
         project_root: pickFirst(payload.projectRoot, payload.project_root, ''),
@@ -376,7 +438,7 @@ export const api = {
     })
   },
   async createProject(payload) {
-    const response = await request('/projects/create', {
+    const response = await request('createProject', {
       method: 'POST',
       body: buildCreateProjectPayload(payload),
     })
@@ -385,21 +447,24 @@ export const api = {
   },
   async getStatus(projectId) {
     const response = projectId
-      ? await request(projectPath(projectId, '/status'))
-      : await request('/dashboard/status')
+      ? await request('projectStatus', { params: { projectId } })
+      : await request('dashboardStatus')
 
     return normalizeStatusResponse(response)
   },
   async getRunnerState(projectId) {
-    const response = await request(projectPath(projectId, '/runner/state'))
+    const response = await request('runnerState', { params: { projectId } })
     return normalizeRunnerState(response)
   },
   async getScore(projectId, chapterNumber) {
-    const response = await request(projectPath(projectId, `/chapters/${encodeURIComponent(chapterNumber)}/score`))
+    const response = await request('chapterScore', {
+      params: { projectId, chapterNumber },
+    })
     return normalizeChapterScore(response)
   },
   async getChapters(projectId, params = {}) {
-    const response = await request(projectPath(projectId, '/chapters'), {
+    const response = await request('chapters', {
+      params: { projectId },
       query: params,
     })
 
@@ -409,43 +474,53 @@ export const api = {
     }
   },
   getEvents(projectId, limit = 50) {
-    return request(projectPath(projectId, '/events'), {
+    return request('events', {
+      params: { projectId },
       query: { limit },
     })
   },
   async getChapter(projectId, chapterNumber) {
-    const response = await request(projectPath(projectId, `/chapters/${encodeURIComponent(chapterNumber)}`))
+    const response = await request('chapter', {
+      params: { projectId, chapterNumber },
+    })
     return normalizeChapter(response)
   },
   async getChapterDraft(projectId, chapterNumber) {
-    const response = await request(projectPath(projectId, `/chapters/${encodeURIComponent(chapterNumber)}/draft`))
+    const response = await request('chapterDraft', {
+      params: { projectId, chapterNumber },
+    })
     return normalizeChapter(response)
   },
   startRunner(projectId, payload = { maxSteps: 200000, sleepSeconds: 1 }) {
-    return request(projectPath(projectId, '/runner/start'), {
+    return request('runnerStart', {
       method: 'POST',
+      params: { projectId },
       body: buildRunnerPayload(payload),
     })
   },
   stopRunner(projectId) {
-    return request(projectPath(projectId, '/runner/stop'), {
+    return request('runnerStop', {
       method: 'POST',
+      params: { projectId },
     })
   },
   resumeRunner(projectId, payload = { maxSteps: 200000, sleepSeconds: 1 }) {
-    return request(projectPath(projectId, '/runner/resume'), {
+    return request('runnerResume', {
       method: 'POST',
+      params: { projectId },
       body: buildRunnerPayload(payload),
     })
   },
   tickRunner(projectId) {
-    return request(projectPath(projectId, '/runner/tick'), {
+    return request('runnerTick', {
       method: 'POST',
+      params: { projectId },
     })
   },
   resetToLastCommitted(projectId) {
-    return request(projectPath(projectId, '/cleanup/reset-to-last-committed'), {
+    return request('resetToLastCommitted', {
       method: 'POST',
+      params: { projectId },
     })
   },
 }

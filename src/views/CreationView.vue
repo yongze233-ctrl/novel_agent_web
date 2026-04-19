@@ -157,6 +157,11 @@ const visibleForgeError = computed(() => {
   return message && message !== 'Failed to fetch' ? message : ''
 })
 
+const effectiveProjectRoot = computed(() => {
+  if (form.projectRoot.trim()) return form.projectRoot.trim()
+  return buildDefaultProjectRoot(form.title)
+})
+
 onMounted(async () => {
   applyRouteDraft()
   loadingSkills.value = true
@@ -183,6 +188,10 @@ function applyRouteDraft() {
   if (typeof series === 'string' && series.trim() && !form.seriesName) {
     form.seriesName = series.trim()
   }
+
+  if (!form.projectRoot.trim()) {
+    form.projectRoot = buildDefaultProjectRoot(form.title)
+  }
 }
 
 function setDefaultStyleSkill() {
@@ -195,17 +204,30 @@ function setDefaultStyleSkill() {
   }
 }
 
+function buildDefaultProjectRoot(title) {
+  const segment = sanitizeProjectSegment(title)
+  return segment ? `AI小说测试/${segment}` : 'AI小说测试/未命名项目'
+}
+
+function sanitizeProjectSegment(value) {
+  return String(value || '')
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/\.+$/g, '')
+}
+
 function applyTemplate(type) {
   if (type === 'sci-fi') {
     form.title = '星门之后'
-    form.projectRoot = 'F:\\my-vault\\CN\\星门之后'
+    form.projectRoot = buildDefaultProjectRoot('星门之后')
     form.genre = '科幻悬疑'
     form.intro = '一个能看见星门污染痕迹的调查员，被卷入一桩不断重演的失踪案。'
     form.background = '近未来星港城市，星门航线频繁出现记忆污染事件。'
     form.characters = '主角是事故调查员，擅长从残缺日志中还原真相。'
   } else {
     form.title = '雾线边界'
-    form.projectRoot = 'F:\\my-vault\\CN\\雾线边界'
+    form.projectRoot = buildDefaultProjectRoot('雾线边界')
     form.genre = '都市灵异悬疑'
     form.intro = '旧书店店主在雨夜听见遗失物品的声音，由此进入城市被折叠的边界。'
     form.background = '城市每逢雨夜会出现不可见的边界，边界内时间流速不同。'
@@ -247,6 +269,7 @@ async function generateOutline() {
 
   const draft = await studio.generateOutlineDraft({
     ...form,
+    projectRoot: effectiveProjectRoot.value,
     intro: compiledIntro.value,
   })
 
@@ -300,6 +323,7 @@ async function submit() {
   isSubmitting.value = true
 
   try {
+    form.projectRoot = effectiveProjectRoot.value
     await studio.createNovel({
       ...form,
       intro: compiledIntro.value,
